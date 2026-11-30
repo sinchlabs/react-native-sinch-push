@@ -8,6 +8,7 @@
 //   'SinchPush:onDeviceInfoChanged' -> { backgroundService?: string } (Android only, RN-043; the
 //                                      payload is informational, the listener re-reads getDeviceInfo())
 //   'SinchPush:onReportQueued'   -> {} (a provider push was queued in the report outbox)
+//   'SinchPush:onOtpHint'        -> { messageId: string } (an OTP push or tap; a hint only, docs/otp-native-contract.md)
 //   'SinchPushBackgroundWake'    -> { wakeId: string } (iOS: didReceiveRemoteNotification queued a
 //                                   DELIVERED report and is holding its completion handler; answer
 //                                   with `completeBackgroundWake(wakeId, sent)`)
@@ -34,10 +35,38 @@ if (resolvedModule == null) {
 
 const SinchPushNativeModule: Spec = resolvedModule;
 
+export const nativeSetOtpScreenSecure = (secure: boolean, viewTag: number): Promise<boolean> =>
+  SinchPushNativeModule.setOtpScreenSecure(secure, viewTag);
+
+let otpMediaRequestId = 0;
+
+export function requestOtpMedia(url: string): { result: Promise<string | null>; cancel(): void } {
+  const requestId = String(++otpMediaRequestId);
+  let pending = true;
+  let started = false;
+  const result = Promise.resolve().then(() => {
+    if (!pending) return null;
+    started = true;
+    return SinchPushNativeModule.loadOtpMedia(url, requestId);
+  }).finally(() => {
+    pending = false;
+  });
+  return {
+    result,
+    cancel: () => {
+      if (!pending) return;
+      pending = false;
+      if (started) SinchPushNativeModule.cancelOtpMedia(requestId);
+    },
+  };
+}
+
 export const EVENT_PUSH_RECEIVED = 'SinchPush:onPushReceived';
 export const EVENT_TOKEN_RECEIVED = 'SinchPush:onTokenReceived';
 export const EVENT_DEVICE_INFO_CHANGED = 'SinchPush:onDeviceInfoChanged';
 export const EVENT_REPORT_QUEUED = 'SinchPush:onReportQueued';
+export const EVENT_OTP_HINT = 'SinchPush:onOtpHint';
+export const EVENT_OTP_SCREEN_CAPTURED = 'SinchPush:onOtpScreenCaptured';
 export const EVENT_BACKGROUND_WAKE = 'SinchPushBackgroundWake';
 
 const emitter = new NativeEventEmitter(
@@ -78,6 +107,21 @@ export function subscribeToReportQueued(handler: () => void): Subscription {
 export function subscribeToBackgroundWake(handler: (wakeId: string) => void): Subscription {
   const sub = emitter.addListener(EVENT_BACKGROUND_WAKE, (e: { wakeId?: unknown } | null) => {
     if (typeof e?.wakeId === 'string' && e.wakeId) handler(e.wakeId);
+  });
+  return { remove: () => sub.remove() };
+}
+
+export function subscribeToOtpHint(handler: (messageId: string) => void): Subscription {
+  const sub = emitter.addListener(EVENT_OTP_HINT, (e: { messageId?: unknown } | null) => {
+    if (typeof e?.messageId === 'string' && e.messageId) handler(e.messageId);
+  });
+  return { remove: () => sub.remove() };
+}
+
+/** iOS: `UIScreen.isCaptured` changed while the OTP screen is secured (recording, mirroring). */
+export function subscribeToOtpScreenCaptured(handler: (captured: boolean) => void): Subscription {
+  const sub = emitter.addListener(EVENT_OTP_SCREEN_CAPTURED, (e: { captured?: unknown } | null) => {
+    handler(e?.captured === true);
   });
   return { remove: () => sub.remove() };
 }

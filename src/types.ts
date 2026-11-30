@@ -1,3 +1,5 @@
+import type { OtpAppearance } from './otp/types';
+
 export type DeviceTokenType = 'apns' | 'fcm';
 
 export interface DeviceToken {
@@ -16,6 +18,8 @@ export interface SinchPushConfig {
   customChatApiUrl?: string;
   enableLogging?: boolean;
   autoRegisterForToken?: boolean;
+  /** Appearance of the built-in OTP screen, copied at initialization. */
+  readonly otpAppearance?: OtpAppearance;
   /**
    * iOS only. Setting `appGroup` turns on the Notification Service Extension
    * support: native mirrors the minimal report credential

@@ -430,6 +430,14 @@ internal class SinchPushSocketClient(
             logger.warn("dropping a pooled message with an empty message_id")
             return
         }
+        // S6: a message that says kind=otp but is not the P1 envelope is only a hint to list. It is
+        // not recorded in the seen set, not acked, not shown and not buffered.
+        val rawMetadata = pooled.push_notification?.metadata ?: emptyMap()
+        if (com.sinchpush.OtpHint.isOtp(rawMetadata) && !com.sinchpush.OtpHint.isVerifiedOtp(rawMetadata)) {
+            com.sinchpush.OtpHint.messageId(rawMetadata)?.let(deps.otpHint)
+            logger.debug("unverified otp message $id: hint only")
+            return
+        }
         if (!seen.add(id)) {
             // SB-64: the set is shared with FCM, so a hit may be an id another
             // channel processed first. The cursor still advances (same
@@ -479,6 +487,24 @@ internal class SinchPushSocketClient(
             background = config.backgroundService,
             shown = false,
         )
+        // OTP (S1): an OTP message only hints JS. Never recorded in the JS-readable buffer, never
+        // to the listener. No message id: dropped (DELIVERED is out).
+        if (com.sinchpush.OtpHint.isOtp(message.metadata)) {
+            val otpId = com.sinchpush.OtpHint.messageId(message.metadata)
+            if (otpId == null) {
+                logger.debug("otp message $id dropped")
+                return
+            }
+            deps.otpHint(otpId)
+            if (shouldDisplayOtpNotification()) {
+                // The presenter gets a copy without `sinch.push.otp.code`.
+                val safe = message.copy(metadata = com.sinchpush.OtpHint.forNotification(message.metadata))
+                if (showNotification(safe)) {
+                    tracker.report(id, pooled.sinch_message_id, ReportStatus.DISPLAYED, reason = "", reportTransport())
+                }
+            }
+            return
+        }
         // A host listener that throws must not take the notification (or the
         // service's socket thread) down with it; the DELIVERED is already out.
         runCatching {
@@ -535,6 +561,14 @@ internal class SinchPushSocketClient(
             .onFailure { logger.warn("notification failed for ${message.id}: ${it.message}") }
             .getOrDefault(false)
     }
+
+    /**
+     * An OTP message (per message, regardless of `handlerRegistered`): never when the
+     * host chose `never`, otherwise only while the app is not visible (the in-app
+     * screen is the foreground UI). Every other message keeps [shouldDisplayNotification].
+     */
+    private fun shouldDisplayOtpNotification(): Boolean =
+        config.displayNotifications != DisplayRule.NEVER && !deps.appVisible.isVisible()
 
     /**
      * The three-value display rule; `whenUnhandled` yields to a registered handler

@@ -479,10 +479,18 @@ struct Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: Sendable {
 
   var reportedAtUnixMillis: Int64 = 0
 
+  /// OTP_RESULT only: APPROVED or CANCELLED in approve mode; the code text the
+  /// SDK showed, or CANCELLED, in code mode. 1..1024 UTF-8 bytes, no NUL; the
+  /// relay Acks anything else with error=invalid_otp_result and does not
+  /// forward it. Secret in code mode: never logged, never a metric label.
+  var result: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
-  /// Numbers 1-4 match sinch.push.relay.v1beta1.DeliveryStatus. Duplicated here
-  /// so the WebSocket proto can be parsed without importing the gRPC proto.
+  /// Numbers 1-4 and 8 match sinch.push.relay.v1beta1.DeliveryStatus (the
+  /// relay casts between the two enums). 5-7 are relay-originated and never
+  /// appear on the WebSocket. Duplicated here so the WebSocket proto can be
+  /// parsed without importing the gRPC proto.
   enum Status: SwiftProtobuf.Enum, Swift.CaseIterable {
     typealias RawValue = Int
     case unspecified // = 0
@@ -490,6 +498,12 @@ struct Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: Sendable {
     case displayed // = 2
     case failed // = 3
     case dismissed // = 4
+
+    /// The user's answer to an OTP push (metadata sinch.push.kind=otp). The
+    /// answer is in `result`. An older relay Acks it with
+    /// error=unsupported_status; the SDK then sends the result through
+    /// SdkService.ReportEvents instead.
+    case otpResult // = 8
     case UNRECOGNIZED(Int)
 
     init() {
@@ -503,6 +517,7 @@ struct Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: Sendable {
       case 2: self = .displayed
       case 3: self = .failed
       case 4: self = .dismissed
+      case 8: self = .otpResult
       default: self = .UNRECOGNIZED(rawValue)
       }
     }
@@ -514,6 +529,7 @@ struct Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: Sendable {
       case .displayed: return 2
       case .failed: return 3
       case .dismissed: return 4
+      case .otpResult: return 8
       case .UNRECOGNIZED(let i): return i
       }
     }
@@ -525,6 +541,7 @@ struct Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: Sendable {
       .displayed,
       .failed,
       .dismissed,
+      .otpResult,
     ]
 
   }
@@ -1212,7 +1229,7 @@ extension Sinch_Push_Delivery_V1beta1_Ws_Poll: SwiftProtobuf.Message, SwiftProto
 
 extension Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".DeliveryReport"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}message_id\0\u{3}sinch_message_id\0\u{1}status\0\u{1}reason\0\u{3}reported_at_unix_millis\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}message_id\0\u{3}sinch_message_id\0\u{1}status\0\u{1}reason\0\u{3}reported_at_unix_millis\0\u{1}result\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1225,6 +1242,7 @@ extension Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: SwiftProtobuf.Message, 
       case 3: try { try decoder.decodeSingularEnumField(value: &self.status) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.reason) }()
       case 5: try { try decoder.decodeSingularInt64Field(value: &self.reportedAtUnixMillis) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.result) }()
       default: break
       }
     }
@@ -1246,6 +1264,9 @@ extension Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: SwiftProtobuf.Message, 
     if self.reportedAtUnixMillis != 0 {
       try visitor.visitSingularInt64Field(value: self.reportedAtUnixMillis, fieldNumber: 5)
     }
+    if !self.result.isEmpty {
+      try visitor.visitSingularStringField(value: self.result, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1255,11 +1276,12 @@ extension Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport: SwiftProtobuf.Message, 
     if lhs.status != rhs.status {return false}
     if lhs.reason != rhs.reason {return false}
     if lhs.reportedAtUnixMillis != rhs.reportedAtUnixMillis {return false}
+    if lhs.result != rhs.result {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
 }
 
 extension Sinch_Push_Delivery_V1beta1_Ws_DeliveryReport.Status: SwiftProtobuf._ProtoNameProviding {
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0STATUS_UNSPECIFIED\0\u{1}DELIVERED\0\u{1}DISPLAYED\0\u{1}FAILED\0\u{1}DISMISSED\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0STATUS_UNSPECIFIED\0\u{1}DELIVERED\0\u{1}DISPLAYED\0\u{1}FAILED\0\u{1}DISMISSED\0\u{2}\u{4}OTP_RESULT\0")
 }

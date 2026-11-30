@@ -21,6 +21,7 @@ export class DefaultAuthDataSource implements AuthDataSource {
   constructor(
     private readonly repo: AuthRepository,
     private readonly storage: TokenStorage,
+    private readonly onTokenChanged: (token: string | null) => void = setAuthToken,
   ) {}
 
   async generateToken(
@@ -37,7 +38,7 @@ export class DefaultAuthDataSource implements AuthDataSource {
       identityHashOf(identity) === cached.identityHash &&
       !isExpired(cached.accessToken)
     ) {
-      setAuthToken(cached.accessToken);
+      this.onTokenChanged(cached.accessToken);
       return cached;
     }
 
@@ -56,7 +57,7 @@ export class DefaultAuthDataSource implements AuthDataSource {
     }
 
     await this.storage.save(token);
-    setAuthToken(token.accessToken);
+    this.onTokenChanged(token.accessToken);
     return token;
   }
 
@@ -82,7 +83,7 @@ export class DefaultAuthDataSource implements AuthDataSource {
 
   async deleteToken(): Promise<void> {
     await this.storage.delete();
-    setAuthToken(null);
+    this.onTokenChanged(null);
   }
 }
 

@@ -24,6 +24,13 @@ const NativeModules = {
     clearReportOutbox: async () => undefined,
     configureSharedReports: async () => undefined,
     setSharedReportSession: async () => undefined,
+    dismissOtpNotification: async () => undefined,
+    consumeLaunchOtpHint: async () => null,
+    getOtpTemplateCache: async () => null,
+    setOtpTemplateCache: async () => undefined,
+    loadOtpMedia: async (_url: string, _requestId: string): Promise<string | null> => null,
+    cancelOtpMedia: (_requestId: string) => {},
+    setOtpScreenSecure: async () => false,
     addListener: () => {},
     removeListeners: () => {},
   },
@@ -67,4 +74,19 @@ function NativeEventEmitter(_module?: unknown) {
   appStateListeners.slice().forEach((l) => l(state));
 };
 (global as any).__sinchPushAppStateListenerCount = () => appStateListeners.length;
-module.exports = { Platform, NativeModules, NativeEventEmitter, AppState };
+// Minimal UI surface so modules that define styles at load time (src/otp/OtpModal.tsx, pulled
+// in through src/index.tsx) import cleanly; rendering tests use ./react-native-ui.tsx instead.
+const StyleSheet = { create: <T,>(s: T): T => s, flatten: (s: any) => s, hairlineWidth: 1 };
+const uiStub = (name: string) => name;
+const StatusBar = Object.assign(uiStub('StatusBar'), { currentHeight: 0 });
+const Dimensions = { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }) };
+const PixelRatio = { get: () => 3, getFontScale: () => 1, roundToNearestPixel: (n: number) => n };
+module.exports = {
+  Platform, NativeModules, NativeEventEmitter, AppState, StyleSheet, StatusBar, Dimensions, PixelRatio,
+  I18nManager: { getConstants: () => ({ localeIdentifier: 'en_US' }) },
+  Settings: { get: (_key: string): unknown => undefined },
+  View: uiStub('View'), Text: uiStub('Text'), Image: uiStub('Image'), Modal: uiStub('Modal'),
+  Pressable: uiStub('Pressable'), ScrollView: uiStub('ScrollView'), SafeAreaView: uiStub('SafeAreaView'),
+  ActivityIndicator: uiStub('ActivityIndicator'),
+  useWindowDimensions: () => Dimensions.get(),
+};

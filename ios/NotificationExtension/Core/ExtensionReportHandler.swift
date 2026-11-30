@@ -17,6 +17,12 @@ enum ExtensionReportHandler {
     now: @escaping () -> Int64 = currentTimeMs
   ) -> Bool {
     guard let entry = ProviderPush.entry(from: userInfo, nowMs: now()) else { return false }
+    // S6: a `kind=otp` payload needs the full P1 envelope (`owner=sinch` as well; the entry above
+    // already has the subscriber and message ids), else nothing is queued. The same rule as
+    // `SinchPushOtpPolicy.isVerifiedOtp` in the app pod, repeated here: this pod has no access to it.
+    if (userInfo["sinch.push.kind"] as? String) == "otp", (userInfo["owner"] as? String) != "sinch" {
+      return false
+    }
     guard let directory else { return false }
     let markers = ReportMarkerStore(directory: directory, now: now)
 

@@ -169,18 +169,24 @@ internal fun pooled(
     imageUrl: String = "",
     trigger: String = "",
     enqueuedAt: Long = 42L,
+    metadata: Map<String, String> = emptyMap(),
 ) = PooledMessage(
     message_id = id,
     sinch_message_id = sinchId,
     push_notification = PushNotification(
         alert = Alert(title = title, message = body, image_url = imageUrl),
         trigger = trigger,
+        metadata = metadata,
     ),
     enqueued_at_unix_millis = enqueuedAt,
 )
 
-internal fun pushMessage(id: String, ackToken: String = id, sinchId: String = "sinch-$id") =
-    ServerMessage(ack_token = ackToken, message = pooled(id, sinchId))
+internal fun pushMessage(
+    id: String,
+    ackToken: String = id,
+    sinchId: String = "sinch-$id",
+    metadata: Map<String, String> = emptyMap(),
+) = ServerMessage(ack_token = ackToken, message = pooled(id, sinchId, metadata = metadata))
 
 internal fun helloAck(connectionId: String = "conn-1", pollMs: Int = 5000, vararg messages: PooledMessage) =
     HelloAck(connection_id = connectionId, poll_interval_ms = pollMs, messages = messages.toList())
@@ -200,6 +206,7 @@ internal class Harness(
     var appVisible: Boolean = false,
     val environment: FakeDeviceEnvironment = FakeDeviceEnvironment(),
     seen: SeenSet? = null,
+    val otpHint: (String) -> Unit = {},
 ) {
     val clock = FakeClock()
     val scheduler = FakeScheduler(clock)
@@ -226,6 +233,7 @@ internal class Harness(
             handlerRegistered = { handlerRegistered },
             deviceInfo = SystemDeviceInfoProvider(environment, logger),
             appVisible = AppVisibility { appVisible },
+            otpHint = otpHint,
         ),
     ).apply {
         setListener(object : SinchPushSocketClient.Listener {

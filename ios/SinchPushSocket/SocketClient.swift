@@ -133,8 +133,10 @@ final class SocketClient {
     deviceInfo: DeviceInfoProviding = StaticDeviceInfoProvider(),
     deliveredNotifications: DeliveredNotificationLookup = NoDeliveredNotifications(),
     seenRegistry: SeenMessageRegistry? = nil,
+    onOtpHint: ((String) -> Void)? = nil,
     callbacks: Callbacks = Callbacks()
   ) {
+    self.onOtpHint = onOtpHint
     self.transportFactory = transportFactory
     self.scheduler = scheduler
     self.random = random
@@ -156,6 +158,9 @@ final class SocketClient {
     self.tracker.onRejection = { [weak self] error in self?.recordAckRejection(error) }
     self.configuration = configuration
   }
+
+  /// Receives the message id of an OTP relay message (a hint for JS).
+  private let onOtpHint: ((String) -> Void)?
 
   func setCallbacks(_ callbacks: Callbacks) {
     self.callbacks = callbacks
@@ -511,6 +516,16 @@ final class SocketClient {
       log("dropping pooled message with an empty message_id")
       return
     }
+    // S6: a `kind=otp` message without the full P1 envelope is at most a hint (when it has a message
+    // id). No dedupe, no DELIVERED, no notification, no pending message: nothing OTP-specific.
+    let metadata = pooled.hasPushNotification ? pooled.pushNotification.metadata : [:]
+    if SinchPushOtpPolicy.isOtp(metadata) && !SinchPushOtpPolicy.isVerifiedOtp(metadata) {
+      if let otpMessageId = SinchPushOtpPolicy.messageId(of: metadata) {
+        log("unverified otp message \(messageId): hint only")
+        onOtpHint?(otpMessageId)
+      }
+      return
+    }
     // SB-27: a dedupe hit produces no event and no notification.
     // SB-64: the set is shared with the push path, so a hit is also a message
     // APNs delivered first. RN-049: that suppresses *presentation* only. The
@@ -549,6 +564,18 @@ final class SocketClient {
       sinchMessageId: pooled.sinchMessageID,
       status: .delivered)
     flushIfConnected(.all)
+
+    // OTP (`sinch.push.kind=otp`): a hint with the message id for JS, and nothing else. It never
+    // becomes a local notification, so no DISPLAYED either, and it is neither kept in the
+    // pending-message store nor emitted as a socket message (D16). DELIVERED above is unchanged.
+    // This is per message, not the global handler flag: every other message keeps `whenUnhandled`.
+    if SinchPushOtpPolicy.isOtp(metadata) {
+      if let otpMessageId = SinchPushOtpPolicy.messageId(of: metadata) {
+        log("otp message \(messageId): hint")
+        onOtpHint?(otpMessageId)
+      }
+      return
+    }
 
     let event = SocketMessageEvent(
       pooled: pooled, ackToken: ackToken, receivedAt: scheduler.nowMs())

@@ -1,5 +1,5 @@
 import './textEncoding';
-import { AppState, NativeModules, Platform } from 'react-native';
+import { AppState, I18nManager, NativeModules, Platform, Settings } from 'react-native';
 import type { Spec } from './NativeSinchPush';
 import {
   KeychainTokenStorage,
@@ -27,6 +27,7 @@ import type { AppConfig, SinchIdentity } from './api/authRepository';
 import { onInAppMessageHandler } from './api/inAppMessage';
 import {
   subscribeToDeviceInfoChanged,
+  subscribeToOtpHint,
   subscribeToPush,
   subscribeToBackgroundWake,
   subscribeToReportQueued,
@@ -48,6 +49,12 @@ import {
   startPushSocket,
   stopPushSocket,
 } from './pushSocket';
+import { snapshotOtpAppearance } from './otp/appearance';
+import { OtpManager } from './otp/manager';
+import { clearScopedOtpTemplateCache } from './otp/template';
+import { setOtpPresenter } from './otp/presenter';
+import { OtpErrorCode } from './otp/types';
+import type { OtpAppearance, OtpEvent, OtpHandler, OtpRequest, OtpResult } from './otp/types';
 import type {
   DeviceInfo,
   DeviceToken,
@@ -75,6 +82,23 @@ export type {
   Subscription,
   TokenReceiveHandler,
 } from './types';
+
+export type {
+  OtpAction,
+  OtpAppearance,
+  OtpButtonStyle,
+  OtpButtonTemplate,
+  OtpEvent,
+  OtpHandler,
+  OtpMode,
+  OtpPresentation,
+  OtpAnswerStatus,
+  OtpRequest,
+  OtpResult,
+  OtpTemplate,
+  OtpTemplateOutcome,
+} from './otp/types';
+export { OtpErrorCode } from './otp/types';
 
 export type {
   PushSocketConfig,
@@ -135,6 +159,12 @@ let _flusherWaiters: Array<(flusher: ReportOutboxFlusher) => void> = [];
 let _sharedReportsConfigured: Promise<void> = Promise.resolve();
 // Tail of the serialized Subscribe queue (never rejects). See `runExclusive`.
 let _subscribeLock: Promise<unknown> = Promise.resolve();
+// OTP (src/otp): the manager exists after `initialize`; the handler and the
+// event listeners outlive it, so a call made before `initialize` is not lost.
+let _otpManager: OtpManager | null = null;
+let _initializeGeneration = 0;
+let _otpHandler: OtpHandler | null = null;
+const _otpListeners = new Set<(e: OtpEvent) => void>();
 
 export function initialize(
   config: SinchPushConfig,
@@ -158,6 +188,23 @@ export function initialize(
     }
   }
 
+  // Disposal calls host listeners synchronously. Retire the old manager before
+  // these callbacks so a nested initialize can take ownership of installation.
+  const generation = ++_initializeGeneration;
+  const previousOtpManager = _otpManager;
+  _otpManager = null;
+  previousOtpManager?.dispose();
+  if (generation !== _initializeGeneration) return Promise.resolve();
+
+  setAuthToken(null);
+  let transportToken: string | null = null;
+  const authToken = () => generation === _initializeGeneration ? transportToken : null;
+  const publishToken = (token: string | null) => {
+    if (generation !== _initializeGeneration) return;
+    transportToken = token;
+    setAuthToken(token);
+  };
+  const otpAppearance = snapshotOtpAppearance(config.otpAppearance);
   _config = config;
   setPushSocketInitConfig(config);
   if (options.deviceTokenStorage) {
@@ -169,10 +216,12 @@ export function initialize(
     baseUrl: chatBaseUrl,
     useBinaryFormat: false,
     enableLogging: config.enableLogging,
+    authToken,
   });
   _pushTransport = buildTransport({
     baseUrl: pushBaseUrl,
     enableLogging: config.enableLogging,
+    authToken,
   });
 
   const account = accountKeyFor({
@@ -184,8 +233,12 @@ export function initialize(
   });
   const storage = new KeychainTokenStorage(account);
   _authRepository = new DefaultAuthRepository(_authTransport);
-  _authDataSource = new DefaultAuthDataSource(_authRepository, storage);
+  _authDataSource = new DefaultAuthDataSource(_authRepository, storage, publishToken);
   _pushRepository = new DefaultPushRepository(_pushTransport);
+  // OTP calls carry the access token and the answer: they never follow a redirect (S3).
+  const otpRepository = new DefaultPushRepository(
+    buildTransport({ baseUrl: pushBaseUrl, enableLogging: config.enableLogging, redirect: 'error', authToken }),
+  );
   _reportFlusher = createReportFlusher(_pushRepository, _authDataSource);
   const waiting = _flusherWaiters;
   _flusherWaiters = [];
@@ -200,6 +253,8 @@ export function initialize(
   installTokenResendWatcher();
   installDeviceInfoWatcher();
   installReportOutboxWatchers();
+  installOtpManager(generation, otpRepository, authDataSource, pushBaseUrl, config.projectID, otpAppearance);
+  if (generation !== _initializeGeneration) return Promise.resolve();
 
   // The relay off switch (SB-66): an explicit `socket.enabled` is applied and
   // persisted natively *before* the start-up check below, so that check (and
@@ -229,11 +284,12 @@ export function initialize(
     console.warn('[sinch] subscribe on start failed', e);
   });
 
-  _authDataSource
+  authDataSource
     .currentAccessToken()
     .then((t) => {
+      if (generation !== _initializeGeneration) return;
       if (t) {
-        setAuthToken(t);
+        publishToken(t);
         // A launch straight into the foreground emits no AppState change.
         if (AppState.currentState === 'active') flushReportOutbox();
         // Behind the queue, and reading the credential only once it is our turn: a
@@ -245,7 +301,7 @@ export function initialize(
         // JWT). Re-checked on our turn, so a setIdentity queued ahead of us
         // that stored one is not wiped.
         void runExclusive(async () => {
-          if (!(await authDataSource.currentAccessToken())) {
+          if (!(await authDataSource.currentAccessToken()) && generation === _initializeGeneration) {
             await clearSharedReportSession();
           }
         });
@@ -303,11 +359,17 @@ export async function setIdentity(signedIdentity: SignedIdentity): Promise<void>
   // All of it behind the queue: minting the token stores it, and a non-awaited
   // removeIdentity(A) still ahead of us must finish - including its Unsubscribe
   // and deleting A's JWT - before B's token exists.
+  let ownerChanged = false;
+  let reopened = false;
   await runExclusive(async () => {
     // Queued reports belong to the user their JWT was minted for; re-signing the
     // same user keeps them.
     const stored = await authDataSource.currentAuthorization();
     const previousOwner = stored?.sinchIdentity ? reportOwnerOf(stored.sinchIdentity) : null;
+    // Another user (or none before): the previous user's OTP requests must not
+    // reach this one. Dropped before the new token exists.
+    ownerChanged = previousOwner !== reportOwnerOf(identity);
+    if (ownerChanged) _otpManager?.closeGate();
     if (previousOwner !== null && previousOwner !== reportOwnerOf(identity)) {
       await clearReportOutbox();
     }
@@ -317,12 +379,19 @@ export async function setIdentity(signedIdentity: SignedIdentity): Promise<void>
     if (dt?.token) {
       await subscribeWith(pushRepository, dt.token, token.accessToken);
     }
+    // Last step, inside the serialized transition: a queued removeIdentity cannot be
+    // reopened under. No epoch bump is needed here: closeGate already bumped it, and while
+    // gated no list starts, so nothing started under the previous token can survive.
+    // A rejection above leaves the gate closed. Any success reopens it: a retry after a
+    // failure that already stored this user's token sees the same owner.
+    reopened = _otpManager?.openGate() ?? false;
   });
   flushReportOutbox();
   // A new JWT restarts a socket that took the stored one. Not awaited: the
   // identity is set, and a native restart can take a while (it never rejects;
   // a failure is logged). It is queued behind any start / stop in flight.
   void refreshPushSocketAuth();
+  if (ownerChanged || reopened) _otpManager?.refresh();
 }
 
 export async function removeIdentity(signedIdentity: SignedIdentity): Promise<void> {
@@ -343,6 +412,8 @@ export async function removeIdentity(signedIdentity: SignedIdentity): Promise<vo
   // Behind any Subscribe in flight, so that one cannot write the fingerprint
   // back after it has been cleared.
   await runExclusive(async () => {
+    // Pending OTP requests belong to the identity that is going away.
+    _otpManager?.closeGate();
     const dt = _deviceToken ?? (await getDeviceToken())?.token ?? null;
     const stored = await authDataSource.currentAccessToken();
     if (dt && stored && _pushRepository) {
@@ -363,6 +434,8 @@ export async function removeIdentity(signedIdentity: SignedIdentity): Promise<vo
       // eslint-disable-next-line no-console
       console.warn('[sinch] clearing the subscribe fingerprint failed', e);
     }
+    // Last step, inside the transition (closeGate above already dropped the old state).
+    _otpManager?.openGate();
   });
   // The JWT is gone: a socket that took the stored one stops with it. Not
   // awaited, like in setIdentity.
@@ -520,6 +593,88 @@ export {
   onSocketStateHandler,
 };
 
+/**
+ * Custom OTP handler (CONTRACT D17, D23). While set, an OTP request goes to
+ * `handler` instead of the SDK screen: no template fetch, no modal; it gets the
+ * request fetched from the server (with `code`) once, and answers with
+ * `respondToOtp`. Returns the unsubscribe; `null` goes back to `<SinchOtpModal />`.
+ * Remembered when called before `initialize`. Nothing is delivered until a
+ * handler is set or a modal is mounted. The custom screen is the app's own to
+ * protect against screen capture.
+ */
+export function setOtpHandler(handler: OtpHandler | null): () => void {
+  _otpHandler = handler;
+  _otpManager?.setHandler(handler);
+  return () => {
+    if (_otpHandler !== handler || handler === null) return;
+    setOtpHandler(null);
+  };
+}
+
+/**
+ * Answers an OTP request (CONTRACT D23). Accepted results: `CANCELLED`, and the
+ * request's one primary value: `APPROVED` in approve mode, `CONFIRMED` in code
+ * mode (never the code text, D11). Rejects with `E_OTP_UNKNOWN_REQUEST`,
+ * `E_OTP_ALREADY_ANSWERED` (also when another device answered first),
+ * `E_OTP_INVALID_RESULT` (any other value, or the server refused it), `E_OTP_EXPIRED`
+ * or `E_OTP_REPORT_FAILED` (a permanent server error, or the retries ran out at
+ * the request's expiry). Transient failures are retried in memory, so the promise
+ * can stay pending until then. Nothing is stored on the device.
+ */
+export function respondToOtp(requestId: string, result: OtpResult): Promise<void> {
+  if (!_otpManager) {
+    return Promise.reject(
+      Object.assign(new Error('OTP request is unknown: SinchPush not initialized'), {
+        code: OtpErrorCode.unknownRequest,
+      }),
+    );
+  }
+  return _otpManager.respond(requestId, result);
+}
+
+/** The pending OTP requests the server returns now, minus ones answered here; without delivering them. */
+export async function getPendingOtpRequests(): Promise<OtpRequest[]> {
+  return _otpManager ? _otpManager.getPending() : [];
+}
+
+/** Diagnostics for the example app and QA. Never carries the code or the result. */
+export function onOtpEvent(listener: (e: OtpEvent) => void): Subscription {
+  _otpListeners.add(listener);
+  return { remove: () => void _otpListeners.delete(listener) };
+}
+
+/** Empties the persisted OTP template cache (test aid). */
+export async function clearOtpTemplateCache(): Promise<void> {
+  if (_otpManager) await _otpManager.clearTemplateCache();
+  else await clearScopedOtpTemplateCache(SinchPushNativeModule);
+}
+
+/** Dev-only lookup of a legacy server template. It does not style or present a request. */
+export function __fetchOtpTemplate(templateId?: string) {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return Promise.resolve(null);
+  return _otpManager?.fetchLabTemplate(templateId) ?? Promise.resolve(null);
+}
+
+/**
+ * Dev-only aid: a local OTP preview (shown like a real request, never sent;
+ * answering it reports `local_only`). Does nothing (returns `null`) unless
+ * `__DEV__` is true or the arguments are invalid.
+ */
+export function __simulateOtp(options: {
+  mode: 'code' | 'approve';
+  code?: string;
+  templateId?: string;
+  templateVersion?: number;
+  expiresInSeconds?: number;
+}): OtpRequest | null {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return null;
+  return _otpManager ? _otpManager.simulateOtp(options) : null;
+}
+
+/** The SDK's full-screen OTP screen (D18, D20). Mount it once at the app root. */
+export { SinchOtpModal } from './otp/OtpModal';
+import { SinchOtpModal } from './otp/OtpModal';
+
 const SinchPush = {
   initialize,
   setIdentity,
@@ -544,11 +699,85 @@ const SinchPush = {
   reportPushMessageStatus,
   onSocketMessageHandler,
   onSocketStateHandler,
+  setOtpHandler,
+  respondToOtp,
+  getPendingOtpRequests,
+  onOtpEvent,
+  clearOtpTemplateCache,
+  __fetchOtpTemplate,
+  __simulateOtp,
+  SinchOtpModal,
 };
 
 export default SinchPush;
 
 // --- internal --------------------------------------------------------------
+
+declare const __DEV__: boolean | undefined;
+
+const httpsRequired = {
+  getOtpTemplate: () => Promise.reject(new Error('OTP requires https')),
+  listPendingOtpRequests: () => Promise.reject(new Error('OTP requires https')),
+  respondOtp: () => Promise.reject(new Error('OTP requires https')),
+};
+
+function warn(message: string): void {
+  // eslint-disable-next-line no-console
+  console.warn(message);
+}
+
+function installOtpManager(
+  generation: number,
+  pushRepository: PushRepository,
+  authDataSource: AuthDataSource,
+  pushBaseUrl: string,
+  projectID: string,
+  appearance: OtpAppearance,
+): void {
+  const dev = typeof __DEV__ !== 'undefined' && __DEV__ === true;
+  const secure = pushBaseUrl.startsWith('https://') || (dev && pushBaseUrl.startsWith('http://'));
+  if (!secure) warn('[sinch] OTP requires an https push URL; OTP is disabled');
+  if (generation !== _initializeGeneration) return;
+  const manager = new OtpManager({
+    appearance,
+    locale: otpLocale,
+    templateCacheScope: JSON.stringify([pushBaseUrl.replace(/\/+$/, ''), projectID]),
+    native: SinchPushNativeModule,
+    repository: secure ? pushRepository : httpsRequired,
+    currentAccessToken: () => authDataSource.currentAccessToken(),
+    isAppActive: () => AppState.currentState === 'active',
+    allowHttpImages:
+      typeof __DEV__ !== 'undefined' && __DEV__ === true && pushBaseUrl.startsWith('http://'),
+    now: () => Date.now(),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    subscribeToHints: subscribeToOtpHint,
+  });
+  manager.onOtpEvent((e) => {
+    for (const l of [..._otpListeners]) {
+      try {
+        l(e);
+      } catch {
+        // a diagnostics listener must not break the flow
+      }
+    }
+  });
+  _otpManager = manager;
+  manager.start();
+  if (_otpHandler) manager.setHandler(_otpHandler);
+  if (generation === _initializeGeneration) setOtpPresenter(manager.presenter);
+}
+
+function otpLocale(): string | undefined {
+  if (Platform.OS === 'ios') {
+    const languages: unknown = Settings?.get('AppleLanguages');
+    if (Array.isArray(languages) && typeof languages[0] === 'string') return languages[0];
+    const locale: unknown = Settings?.get('AppleLocale');
+    if (typeof locale === 'string') return locale;
+  }
+  return I18nManager?.getConstants().localeIdentifier ??
+    (typeof Intl === 'undefined' ? undefined : Intl.DateTimeFormat().resolvedOptions().locale);
+}
 
 function installTokenResendWatcher(): void {
   // Idempotent: replace any previous subscription so repeated initialize()
@@ -589,7 +818,10 @@ function installReportOutboxWatchers(): void {
     );
   });
   _appStateSub = AppState.addEventListener('change', (state) => {
-    if (state === 'active') flushReportOutbox();
+    if (state === 'active') {
+      flushReportOutbox();
+      _otpManager?.onAppActive();
+    }
   });
 }
 

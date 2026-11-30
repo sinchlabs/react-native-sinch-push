@@ -281,6 +281,11 @@ class MyMessagingService : FirebaseMessagingService() {
 
 **Known limitation: `@react-native-firebase/messaging`.** RNFirebase ships its own `FirebaseMessagingService`, so it conflicts with the SDK's service and there is no public SDK entry point yet for forwarding from it that also queues `DELIVERED` reports. Apps using RNFirebase messaging get token and foreground handling through forwarding only, without device-side delivery reports.
 
+## Sinch Push OTP
+
+Mount `<SinchOtpModal />` to present code and approval requests in your app. Set `otpAppearance` in
+`initialize` to provide your logo, text, optional illustration and button styles. See [the OTP integration guide](docs/otp.md).
+
 ## Quick start
 
 ```ts

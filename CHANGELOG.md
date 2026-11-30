@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Add Sinch Push OTP support for code and approval requests on iOS and Android.
+- Add programmatic `otpAppearance` configuration for the SDK OTP modal.
+- Live OTP requires the server rollout for your Sinch Push project.
+
 All notable changes to `@sinch/react-native-sinch-push` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 

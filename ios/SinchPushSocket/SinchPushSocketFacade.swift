@@ -31,6 +31,9 @@ import Foundation
   /// SB-48: the relay refused the credential. The host refreshes it and
   /// calls back with ``SinchPushSocketFacade/updateToken(_:)``.
   func socketFacadeRequiresTokenRefresh()
+  /// An OTP hint (`sinch.push.message_id` of an OTP push or relay message): `SinchPush:onOtpHint`.
+  /// Optional, so a delegate that predates OTP still compiles. May be called on any queue.
+  @objc optional func socketFacadeDidEmitOtpHint(_ messageId: String)
 }
 
 /// Creates the lifecycle observer that drives a client.
@@ -135,6 +138,7 @@ public final class SinchPushSocketFacade: NSObject {
       })
     self.logger = logger
     super.init()
+    LegacyOtpCleanup.runOnce()
     #if os(iOS)
     // Wire the dismiss action (RN-019) after `super.init()` rather than inside
     // the default argument: the default presenter is created *by* this facade,
@@ -166,7 +170,10 @@ public final class SinchPushSocketFacade: NSObject {
         logger: logger,
         relaySwitch: relaySwitch),
       deliveredNotifications: deliveredNotifications,
-      seenRegistry: seenRegistry)
+      seenRegistry: seenRegistry,
+      onOtpHint: { [weak self] messageId in
+        self?.delegate?.socketFacadeDidEmitOtpHint?(messageId)
+      })
     client.setCallbacks(
       SocketClient.Callbacks(
         onState: { [weak self] state in
@@ -352,6 +359,33 @@ public final class SinchPushSocketFacade: NSObject {
       userInfo: userInfo as? [AnyHashable: Any] ?? [:], appIsActive: appIsActive) == .present
   }
 
+  // MARK: - OTP
+
+  /// An OTP push that reached the app outside the socket (willPresent, tap, silent wake): emits
+  /// `SinchPush:onOtpHint` for its message id. No id, no hint. Not buffered, not deduplicated: JS
+  /// fetches the request by id.
+  @objc public func emitOtpHint(userInfo: NSDictionary) {
+    guard let messageId = SinchPushOtpPolicy.messageId(of: userInfo) else { return }
+    delegate?.socketFacadeDidEmitOtpHint?(messageId)
+  }
+
+  /// The opaque template blob JS keeps, in the app's own UserDefaults (same key as before).
+  private static let otpTemplateCacheKey = "com.sinch.push.otp.templateCache"
+
+  /// `getOtpTemplateCache()`.
+  @objc public func otpTemplateCache() -> String? {
+    UserDefaults.standard.string(forKey: Self.otpTemplateCacheKey)
+  }
+
+  /// `setOtpTemplateCache(json)`; `nil` clears.
+  @objc public func setOtpTemplateCache(_ json: String?) {
+    if let json {
+      UserDefaults.standard.set(json, forKey: Self.otpTemplateCacheKey)
+    } else {
+      UserDefaults.standard.removeObject(forKey: Self.otpTemplateCacheKey)
+    }
+  }
+
   // MARK: - Provider-push report outbox
 
   /// `getReportOutbox()` — the queued provider-push reports, oldest first.
@@ -487,5 +521,55 @@ extension SocketConfiguration {
       displayNotifications: SocketDisplayRule(
         rawValue: (configMap["displayNotifications"] as? String) ?? "") ?? .whenUnhandled,
       sdkVersion: configMap["sdkVersion"] as? String)
+  }
+}
+
+// MARK: - Legacy OTP cleanup (S9)
+
+// Removes what the previous (push-stored) OTP build left on disk. That build kept OTP requests
+// (some with their code) in `<report directory>/otp/requests.json` (the App Group's `sinch-push` directory and/or the app's `Application Support/com.sinch.push`)
+// and unsent results in `Application Support/sinch-push/otp/results.json`. The pull model keeps
+// none of it, so those directories are deleted once per process, best effort. The template cache
+// (`com.sinch.push.otp.templateCache`, UserDefaults) is still in use and is never touched; the
+// old build stored no other OTP UserDefaults key.
+enum LegacyOtpCleanup {
+  /// UserDefaults key the report layer keeps the App Group id under.
+  static let appGroupDefaultsKey = "com.sinch.push.reports.appGroup"
+
+  /// Deletes the legacy `otp` directory under each report directory, and the legacy results
+  /// directory (plus its parent when that is left empty). Never throws.
+  static func run(reportDirectories: [URL], resultsParent: URL?, fileManager: FileManager = .default) {
+    for directory in reportDirectories {
+      try? fileManager.removeItem(at: directory.appendingPathComponent("otp", isDirectory: true))
+    }
+    if let parent = resultsParent {
+      try? fileManager.removeItem(at: parent.appendingPathComponent("otp", isDirectory: true))
+      if let rest = try? fileManager.contentsOfDirectory(atPath: parent.path), rest.isEmpty {
+        try? fileManager.removeItem(at: parent)
+      }
+    }
+  }
+
+  private static let once: Void = {
+    let fileManager = FileManager.default
+    var reportDirectories: [URL] = []
+    var resultsParent: URL?
+    if let support = try? fileManager.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+    {
+      reportDirectories.append(support.appendingPathComponent("com.sinch.push", isDirectory: true))
+      resultsParent = support.appendingPathComponent("sinch-push", isDirectory: true)
+    }
+    if let group = UserDefaults.standard.string(forKey: appGroupDefaultsKey), !group.isEmpty,
+      let container = fileManager.containerURL(forSecurityApplicationGroupIdentifier: group)
+    {
+      reportDirectories.append(container.appendingPathComponent("sinch-push", isDirectory: true))
+    }
+    run(reportDirectories: reportDirectories, resultsParent: resultsParent)
+  }()
+
+  /// Once per process, off the caller's thread.
+  static func runOnce() {
+    DispatchQueue.global(qos: .utility).async { _ = once }
   }
 }

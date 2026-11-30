@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file sinch/push/events/v1beta1/events.proto.
  */
 export const file_sinch_push_events_v1beta1_events: GenFile = /*@__PURE__*/
-  fileDesc("CiZzaW5jaC9wdXNoL2V2ZW50cy92MWJldGExL2V2ZW50cy5wcm90bxIZc2luY2gucHVzaC5ldmVudHMudjFiZXRhMSLmAwoJUHVzaEV2ZW50EhIKCnByb2plY3RfaWQYASABKAkSDgoGYXBwX2lkGAIgASgJEhQKB3VzZXJfaWQYAyABKAlIAIgBARISCgptZXNzYWdlX2lkGAQgASgJEhcKCnRyYWNpbmdfaWQYBSABKAlIAYgBARI3Cgd0cmlnZ2VyGAYgASgOMiYuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoVHJpZ2dlchI+CghwbGF0Zm9ybRgHIAEoDjInLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFBsYXRmb3JtSAKIAQESPAoKZXZlbnRfdHlwZRgIIAEoDjIoLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50VHlwZRINCgVjb3VudBgJIAEoDRIaCg1zdWJzY3JpYmVyX2lkGAogASgJSAOIAQESFwoKZ3JvdXBfbmFtZRgLIAEoCUgEiAEBEi4KCmNyZWF0ZWRfYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgoKCF91c2VyX2lkQg0KC190cmFjaW5nX2lkQgsKCV9wbGF0Zm9ybUIQCg5fc3Vic2NyaWJlcl9pZEINCgtfZ3JvdXBfbmFtZSKzAQoJUHVzaFN0YXRzEhIKCmRpc3BhdGNoZWQYASABKAQSFwoPZGlzcGF0Y2hfZmFpbGVkGAIgASgEEhEKCWRlbGl2ZXJlZBgDIAEoBBIXCg9kZWxpdmVyeV9mYWlsZWQYBCABKAQSGQoRcmVsYXlfYWNrX3RpbWVvdXQYBSABKAQSGwoTcmVsYXlfbm90X2Nvbm5lY3RlZBgGIAEoBBIVCg1mYWxsYmFja19zZW50GAcgASgEIpUBChFQbGF0Zm9ybVB1c2hTdGF0cxI+CghwbGF0Zm9ybRgBIAEoDjInLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFBsYXRmb3JtSACIAQESMwoFc3RhdHMYAiABKAsyJC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hTdGF0c0ILCglfcGxhdGZvcm0ilAEKDEFwcFB1c2hTdGF0cxIOCgZhcHBfaWQYASABKAkSMwoFc3RhdHMYAiABKAsyJC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hTdGF0cxI/CglwbGF0Zm9ybXMYAyADKAsyLC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlBsYXRmb3JtUHVzaFN0YXRzIowBChhHZXRQcm9qZWN0U3VtbWFyeVJlcXVlc3QSEgoKcHJvamVjdF9pZBgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAioQEKGUdldFByb2plY3RTdW1tYXJ5UmVzcG9uc2USEgoKcHJvamVjdF9pZBgBIAEoCRI5Cgt0b3RhbF9zdGF0cxgCIAEoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFN0YXRzEjUKBGFwcHMYAyADKAsyJy5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkFwcFB1c2hTdGF0cyKYAQoUR2V0QXBwU3VtbWFyeVJlcXVlc3QSEgoKcHJvamVjdF9pZBgBIAEoCRIOCgZhcHBfaWQYAiABKAkSLgoKc3RhcnRfdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIp0BChVHZXRBcHBTdW1tYXJ5UmVzcG9uc2USDgoGYXBwX2lkGAEgASgJEjMKBXN0YXRzGAIgASgLMiQuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoU3RhdHMSPwoJcGxhdGZvcm1zGAMgAygLMiwuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QbGF0Zm9ybVB1c2hTdGF0cyLHBAoUTGlzdEFwcEV2ZW50c1JlcXVlc3QSEgoKcHJvamVjdF9pZBgBIAEoCRIOCgZhcHBfaWQYAiABKAkSFAoHdXNlcl9pZBgDIAEoCUgAiAEBEj4KCHBsYXRmb3JtGAQgASgOMicuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoUGxhdGZvcm1IAYgBARI8Cgd0cmlnZ2VyGAUgASgOMiYuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoVHJpZ2dlckgCiAEBEi4KCnN0YXJ0X3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglwYWdlX3NpemUYCCABKAVIA4gBARIXCgpwYWdlX3Rva2VuGAkgASgJSASIAQESGgoNc3Vic2NyaWJlcl9pZBgKIAEoCUgFiAEBEhcKCmdyb3VwX25hbWUYCyABKAlIBogBARJBCgpldmVudF90eXBlGAwgASgOMiguc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoRXZlbnRUeXBlSAeIAQFCCgoIX3VzZXJfaWRCCwoJX3BsYXRmb3JtQgoKCF90cmlnZ2VyQgwKCl9wYWdlX3NpemVCDQoLX3BhZ2VfdG9rZW5CEAoOX3N1YnNjcmliZXJfaWRCDQoLX2dyb3VwX25hbWVCDQoLX2V2ZW50X3R5cGUifwoVTGlzdEFwcEV2ZW50c1Jlc3BvbnNlEjQKBmV2ZW50cxgBIAMoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50EhwKD25leHRfcGFnZV90b2tlbhgCIAEoCUgAiAEBQhIKEF9uZXh0X3BhZ2VfdG9rZW4ikAEKGExpc3RNZXNzYWdlRXZlbnRzUmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFgoJcGFnZV9zaXplGAMgASgFSACIAQESFwoKcGFnZV90b2tlbhgEIAEoCUgBiAEBQgwKCl9wYWdlX3NpemVCDQoLX3BhZ2VfdG9rZW4igwEKGUxpc3RNZXNzYWdlRXZlbnRzUmVzcG9uc2USNAoGZXZlbnRzGAEgAygLMiQuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoRXZlbnQSHAoPbmV4dF9wYWdlX3Rva2VuGAIgASgJSACIAQFCEgoQX25leHRfcGFnZV90b2tlbiKOAQoWTGlzdFRyYWNlRXZlbnRzUmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEhIKCnRyYWNpbmdfaWQYAiABKAkSFgoJcGFnZV9zaXplGAMgASgFSACIAQESFwoKcGFnZV90b2tlbhgEIAEoCUgBiAEBQgwKCl9wYWdlX3NpemVCDQoLX3BhZ2VfdG9rZW4igQEKF0xpc3RUcmFjZUV2ZW50c1Jlc3BvbnNlEjQKBmV2ZW50cxgBIAMoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50EhwKD25leHRfcGFnZV90b2tlbhgCIAEoCUgAiAEBQhIKEF9uZXh0X3BhZ2VfdG9rZW4qSAoLUHVzaFRyaWdnZXISFwoTVFJJR0dFUl9VTlNQRUNJRklFRBAAEgsKB0NPTlZBUEkQARIKCgZESVJFQ1QQAhIHCgNTREsQAypcCgxQdXNoUGxhdGZvcm0SGAoUUExBVEZPUk1fVU5TUEVDSUZJRUQQABIICgRBUE5TEAESBwoDRkNNEAISCwoHV0VCUFVTSBADEgcKA0hDTRAEEgkKBVJFTEFZEAUqnwQKDVB1c2hFdmVudFR5cGUSDwoLVU5TUEVDSUZJRUQQABIOCgpESVNQQVRDSEVEEGQSEwoOSU5URVJOQUxfRVJST1IQyAESGgoVTUlTU0lOR19SRUdJU1RSQVRJT05TEMkBEh4KGVVOQVVUSE9SSVpFRF9SRUdJU1RSQVRJT04QygESJAofTUVTU0FHRV9SRUNFSVZFRF9JTlRFUk5BTF9FUlJPUhDLARIXChJNSVNNQVRDSF9TRU5ERVJfSUQQzAESEwoOUVVPVEFfRVhDRUVERUQQzQESGQoUSU5WQUxJRF9SRUdJU1RSQVRJT04QzgESGQoUSU5WQUxJRF9QQUNLQUdFX05BTUUQzwESHAoXSU5WQUxJRF9BUE5TX0NSRURFTlRJQUwQ0AESFwoSSU5WQUxJRF9QQVJBTUVURVJTENEBEhYKEVBBWUxPQURfVE9PX0xBUkdFENIBEhkKFEFVVEhFTlRJQ0FUSU9OX0VSUk9SENMBEhAKC0lOVkFMSURfVFRMENQBEg4KCURFTElWRVJFRBCsAhIUCg9SRUxBWV9ESVNQTEFZRUQQrQISFAoPUkVMQVlfRElTTUlTU0VEEK4CEhQKD0RFTElWRVJZX0ZBSUxFRBCQAxIWChFSRUxBWV9BQ0tfVElNRU9VVBD0AxIYChNSRUxBWV9OT1RfQ09OTkVDVEVEEPUDEhIKDUZBTExCQUNLX1NFTlQQ9gMy8AQKDEV2ZW50U2VydmljZRJ+ChFHZXRQcm9qZWN0U3VtbWFyeRIzLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuR2V0UHJvamVjdFN1bW1hcnlSZXF1ZXN0GjQuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5HZXRQcm9qZWN0U3VtbWFyeVJlc3BvbnNlEnIKDUdldEFwcFN1bW1hcnkSLy5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkdldEFwcFN1bW1hcnlSZXF1ZXN0GjAuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5HZXRBcHBTdW1tYXJ5UmVzcG9uc2UScgoNTGlzdEFwcEV2ZW50cxIvLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuTGlzdEFwcEV2ZW50c1JlcXVlc3QaMC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkxpc3RBcHBFdmVudHNSZXNwb25zZRJ+ChFMaXN0TWVzc2FnZUV2ZW50cxIzLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuTGlzdE1lc3NhZ2VFdmVudHNSZXF1ZXN0GjQuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5MaXN0TWVzc2FnZUV2ZW50c1Jlc3BvbnNlEngKD0xpc3RUcmFjZUV2ZW50cxIxLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuTGlzdFRyYWNlRXZlbnRzUmVxdWVzdBoyLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuTGlzdFRyYWNlRXZlbnRzUmVzcG9uc2ViBnByb3RvMw", [file_google_protobuf_timestamp]);
+  fileDesc("CiZzaW5jaC9wdXNoL2V2ZW50cy92MWJldGExL2V2ZW50cy5wcm90bxIZc2luY2gucHVzaC5ldmVudHMudjFiZXRhMSLmAwoJUHVzaEV2ZW50EhIKCnByb2plY3RfaWQYASABKAkSDgoGYXBwX2lkGAIgASgJEhQKB3VzZXJfaWQYAyABKAlIAIgBARISCgptZXNzYWdlX2lkGAQgASgJEhcKCnRyYWNpbmdfaWQYBSABKAlIAYgBARI3Cgd0cmlnZ2VyGAYgASgOMiYuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoVHJpZ2dlchI+CghwbGF0Zm9ybRgHIAEoDjInLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFBsYXRmb3JtSAKIAQESPAoKZXZlbnRfdHlwZRgIIAEoDjIoLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50VHlwZRINCgVjb3VudBgJIAEoDRIaCg1zdWJzY3JpYmVyX2lkGAogASgJSAOIAQESFwoKZ3JvdXBfbmFtZRgLIAEoCUgEiAEBEi4KCmNyZWF0ZWRfYXQYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgoKCF91c2VyX2lkQg0KC190cmFjaW5nX2lkQgsKCV9wbGF0Zm9ybUIQCg5fc3Vic2NyaWJlcl9pZEINCgtfZ3JvdXBfbmFtZSKzAQoJUHVzaFN0YXRzEhIKCmRpc3BhdGNoZWQYASABKAQSFwoPZGlzcGF0Y2hfZmFpbGVkGAIgASgEEhEKCWRlbGl2ZXJlZBgDIAEoBBIXCg9kZWxpdmVyeV9mYWlsZWQYBCABKAQSGQoRcmVsYXlfYWNrX3RpbWVvdXQYBSABKAQSGwoTcmVsYXlfbm90X2Nvbm5lY3RlZBgGIAEoBBIVCg1mYWxsYmFja19zZW50GAcgASgEIuMBChFQbGF0Zm9ybVB1c2hTdGF0cxI+CghwbGF0Zm9ybRgBIAEoDjInLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFBsYXRmb3JtSACIAQESMwoFc3RhdHMYAiABKAsyJC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hTdGF0cxIXCg9ldmVudF9yb3dfY291bnQYAyABKAQSMwoPb2xkZXN0X2V2ZW50X2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEILCglfcGxhdGZvcm0i4gEKDEFwcFB1c2hTdGF0cxIOCgZhcHBfaWQYASABKAkSMwoFc3RhdHMYAiABKAsyJC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hTdGF0cxI/CglwbGF0Zm9ybXMYAyADKAsyLC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlBsYXRmb3JtUHVzaFN0YXRzEhcKD2V2ZW50X3Jvd19jb3VudBgEIAEoBBIzCg9vbGRlc3RfZXZlbnRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpIDCg9BcHBEYWlseVN1bW1hcnkSCwoDZGF5GAEgASgJEg4KBmFwcF9pZBgCIAEoCRIzCgVzdGF0cxgDIAEoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFN0YXRzEj8KCXBsYXRmb3JtcxgEIAMoCzIsLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUGxhdGZvcm1QdXNoU3RhdHMSFwoPZXZlbnRfcm93X2NvdW50GAUgASgEEjMKD29sZGVzdF9ldmVudF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmZldGNoZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHJldmlzaW9uGAogASgJIsMCChNQcm9qZWN0RGFpbHlTdW1tYXJ5EgsKA2RheRgBIAEoCRI5Cgt0b3RhbF9zdGF0cxgCIAEoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFN0YXRzEjgKBGFwcHMYAyADKAsyKi5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkFwcERhaWx5U3VtbWFyeRIXCg9ldmVudF9yb3dfY291bnQYBCABKAQSMwoPb2xkZXN0X2V2ZW50X2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAijAEKGEdldFByb2plY3RTdW1tYXJ5UmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEi4KCnN0YXJ0X3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKLAwoZR2V0UHJvamVjdFN1bW1hcnlSZXNwb25zZRISCgpwcm9qZWN0X2lkGAEgASgJEjkKC3RvdGFsX3N0YXRzGAIgASgLMiQuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoU3RhdHMSNQoEYXBwcxgDIAMoCzInLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuQXBwUHVzaFN0YXRzEjwKBGRheXMYBCADKAsyLi5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlByb2plY3REYWlseVN1bW1hcnkSLgoKc3RhcnRfdGltZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2V2ZW50X3Jvd19jb3VudBgHIAEoBBIzCg9vbGRlc3RfZXZlbnRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpgBChRHZXRBcHBTdW1tYXJ5UmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEg4KBmFwcF9pZBgCIAEoCRIuCgpzdGFydF90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAigwMKFUdldEFwcFN1bW1hcnlSZXNwb25zZRIOCgZhcHBfaWQYASABKAkSMwoFc3RhdHMYAiABKAsyJC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hTdGF0cxI/CglwbGF0Zm9ybXMYAyADKAsyLC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlBsYXRmb3JtUHVzaFN0YXRzEjgKBGRheXMYBCADKAsyKi5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkFwcERhaWx5U3VtbWFyeRIuCgpzdGFydF90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFwoPZXZlbnRfcm93X2NvdW50GAcgASgEEjMKD29sZGVzdF9ldmVudF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAi/wQKFExpc3RBcHBFdmVudHNSZXF1ZXN0EhIKCnByb2plY3RfaWQYASABKAkSDgoGYXBwX2lkGAIgASgJEhQKB3VzZXJfaWQYAyABKAlIAIgBARI+CghwbGF0Zm9ybRgEIAEoDjInLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFBsYXRmb3JtSAGIAQESPAoHdHJpZ2dlchgFIAEoDjImLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaFRyaWdnZXJIAogBARIuCgpzdGFydF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoJcGFnZV9zaXplGAggASgFSAOIAQESFwoKcGFnZV90b2tlbhgJIAEoCUgEiAEBEhoKDXN1YnNjcmliZXJfaWQYCiABKAlIBYgBARIXCgpncm91cF9uYW1lGAsgASgJSAaIAQESQQoKZXZlbnRfdHlwZRgMIAEoDjIoLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50VHlwZUgHiAEBEh8KEmVuZF90aW1lX2V4Y2x1c2l2ZRgNIAEoCEgIiAEBQgoKCF91c2VyX2lkQgsKCV9wbGF0Zm9ybUIKCghfdHJpZ2dlckIMCgpfcGFnZV9zaXplQg0KC19wYWdlX3Rva2VuQhAKDl9zdWJzY3JpYmVyX2lkQg0KC19ncm91cF9uYW1lQg0KC19ldmVudF90eXBlQhUKE19lbmRfdGltZV9leGNsdXNpdmUifwoVTGlzdEFwcEV2ZW50c1Jlc3BvbnNlEjQKBmV2ZW50cxgBIAMoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50EhwKD25leHRfcGFnZV90b2tlbhgCIAEoCUgAiAEBQhIKEF9uZXh0X3BhZ2VfdG9rZW4ikAEKGExpc3RNZXNzYWdlRXZlbnRzUmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFgoJcGFnZV9zaXplGAMgASgFSACIAQESFwoKcGFnZV90b2tlbhgEIAEoCUgBiAEBQgwKCl9wYWdlX3NpemVCDQoLX3BhZ2VfdG9rZW4igwEKGUxpc3RNZXNzYWdlRXZlbnRzUmVzcG9uc2USNAoGZXZlbnRzGAEgAygLMiQuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5QdXNoRXZlbnQSHAoPbmV4dF9wYWdlX3Rva2VuGAIgASgJSACIAQFCEgoQX25leHRfcGFnZV90b2tlbiKOAQoWTGlzdFRyYWNlRXZlbnRzUmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEhIKCnRyYWNpbmdfaWQYAiABKAkSFgoJcGFnZV9zaXplGAMgASgFSACIAQESFwoKcGFnZV90b2tlbhgEIAEoCUgBiAEBQgwKCl9wYWdlX3NpemVCDQoLX3BhZ2VfdG9rZW4igQEKF0xpc3RUcmFjZUV2ZW50c1Jlc3BvbnNlEjQKBmV2ZW50cxgBIAMoCzIkLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50EhwKD25leHRfcGFnZV90b2tlbhgCIAEoCUgAiAEBQhIKEF9uZXh0X3BhZ2VfdG9rZW4qSAoLUHVzaFRyaWdnZXISFwoTVFJJR0dFUl9VTlNQRUNJRklFRBAAEgsKB0NPTlZBUEkQARIKCgZESVJFQ1QQAhIHCgNTREsQAypcCgxQdXNoUGxhdGZvcm0SGAoUUExBVEZPUk1fVU5TUEVDSUZJRUQQABIICgRBUE5TEAESBwoDRkNNEAISCwoHV0VCUFVTSBADEgcKA0hDTRAEEgkKBVJFTEFZEAUqsAQKDVB1c2hFdmVudFR5cGUSDwoLVU5TUEVDSUZJRUQQABIOCgpESVNQQVRDSEVEEGQSEwoOSU5URVJOQUxfRVJST1IQyAESGgoVTUlTU0lOR19SRUdJU1RSQVRJT05TEMkBEh4KGVVOQVVUSE9SSVpFRF9SRUdJU1RSQVRJT04QygESJAofTUVTU0FHRV9SRUNFSVZFRF9JTlRFUk5BTF9FUlJPUhDLARIXChJNSVNNQVRDSF9TRU5ERVJfSUQQzAESEwoOUVVPVEFfRVhDRUVERUQQzQESGQoUSU5WQUxJRF9SRUdJU1RSQVRJT04QzgESGQoUSU5WQUxJRF9QQUNLQUdFX05BTUUQzwESHAoXSU5WQUxJRF9BUE5TX0NSRURFTlRJQUwQ0AESFwoSSU5WQUxJRF9QQVJBTUVURVJTENEBEhYKEVBBWUxPQURfVE9PX0xBUkdFENIBEhkKFEFVVEhFTlRJQ0FUSU9OX0VSUk9SENMBEhAKC0lOVkFMSURfVFRMENQBEg4KCURFTElWRVJFRBCsAhIUCg9SRUxBWV9ESVNQTEFZRUQQrQISFAoPUkVMQVlfRElTTUlTU0VEEK4CEhQKD0RFTElWRVJZX0ZBSUxFRBCQAxIWChFSRUxBWV9BQ0tfVElNRU9VVBD0AxIYChNSRUxBWV9OT1RfQ09OTkVDVEVEEPUDEhIKDUZBTExCQUNLX1NFTlQQ9gMSDwoKT1RQX1JFU1VMVBDYBDLwBAoMRXZlbnRTZXJ2aWNlEn4KEUdldFByb2plY3RTdW1tYXJ5EjMuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5HZXRQcm9qZWN0U3VtbWFyeVJlcXVlc3QaNC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkdldFByb2plY3RTdW1tYXJ5UmVzcG9uc2UScgoNR2V0QXBwU3VtbWFyeRIvLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuR2V0QXBwU3VtbWFyeVJlcXVlc3QaMC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkdldEFwcFN1bW1hcnlSZXNwb25zZRJyCg1MaXN0QXBwRXZlbnRzEi8uc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5MaXN0QXBwRXZlbnRzUmVxdWVzdBowLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuTGlzdEFwcEV2ZW50c1Jlc3BvbnNlEn4KEUxpc3RNZXNzYWdlRXZlbnRzEjMuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5MaXN0TWVzc2FnZUV2ZW50c1JlcXVlc3QaNC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLkxpc3RNZXNzYWdlRXZlbnRzUmVzcG9uc2USeAoPTGlzdFRyYWNlRXZlbnRzEjEuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5MaXN0VHJhY2VFdmVudHNSZXF1ZXN0GjIuc2luY2gucHVzaC5ldmVudHMudjFiZXRhMS5MaXN0VHJhY2VFdmVudHNSZXNwb25zZWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message sinch.push.events.v1beta1.PushEvent
@@ -156,6 +156,16 @@ export type PlatformPushStats = Message<"sinch.push.events.v1beta1.PlatformPushS
    * @generated from field: sinch.push.events.v1beta1.PushStats stats = 2;
    */
   stats?: PushStats | undefined;
+
+  /**
+   * @generated from field: uint64 event_row_count = 3;
+   */
+  eventRowCount: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp oldest_event_at = 4;
+   */
+  oldestEventAt?: Timestamp | undefined;
 };
 
 /**
@@ -183,6 +193,16 @@ export type AppPushStats = Message<"sinch.push.events.v1beta1.AppPushStats"> & {
    * @generated from field: repeated sinch.push.events.v1beta1.PlatformPushStats platforms = 3;
    */
   platforms: PlatformPushStats[];
+
+  /**
+   * @generated from field: uint64 event_row_count = 4;
+   */
+  eventRowCount: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp oldest_event_at = 5;
+   */
+  oldestEventAt?: Timestamp | undefined;
 };
 
 /**
@@ -191,6 +211,123 @@ export type AppPushStats = Message<"sinch.push.events.v1beta1.AppPushStats"> & {
  */
 export const AppPushStatsSchema: GenMessage<AppPushStats> = /*@__PURE__*/
   messageDesc(file_sinch_push_events_v1beta1_events, 3);
+
+/**
+ * @generated from message sinch.push.events.v1beta1.AppDailySummary
+ */
+export type AppDailySummary = Message<"sinch.push.events.v1beta1.AppDailySummary"> & {
+  /**
+   * UTC calendar date, YYYY-MM-DD
+   *
+   * @generated from field: string day = 1;
+   */
+  day: string;
+
+  /**
+   * @generated from field: string app_id = 2;
+   */
+  appId: string;
+
+  /**
+   * @generated from field: sinch.push.events.v1beta1.PushStats stats = 3;
+   */
+  stats?: PushStats | undefined;
+
+  /**
+   * @generated from field: repeated sinch.push.events.v1beta1.PlatformPushStats platforms = 4;
+   */
+  platforms: PlatformPushStats[];
+
+  /**
+   * @generated from field: uint64 event_row_count = 5;
+   */
+  eventRowCount: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp oldest_event_at = 6;
+   */
+  oldestEventAt?: Timestamp | undefined;
+
+  /**
+   * Inclusive
+   *
+   * @generated from field: google.protobuf.Timestamp start_time = 7;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * Exclusive; snapshot cutoff for today
+   *
+   * @generated from field: google.protobuf.Timestamp end_time = 8;
+   */
+  endTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp fetched_at = 9;
+   */
+  fetchedAt?: Timestamp | undefined;
+
+  /**
+   * Changes whenever this bucket is recomputed
+   *
+   * @generated from field: string revision = 10;
+   */
+  revision: string;
+};
+
+/**
+ * Describes the message sinch.push.events.v1beta1.AppDailySummary.
+ * Use `create(AppDailySummarySchema)` to create a new message.
+ */
+export const AppDailySummarySchema: GenMessage<AppDailySummary> = /*@__PURE__*/
+  messageDesc(file_sinch_push_events_v1beta1_events, 4);
+
+/**
+ * @generated from message sinch.push.events.v1beta1.ProjectDailySummary
+ */
+export type ProjectDailySummary = Message<"sinch.push.events.v1beta1.ProjectDailySummary"> & {
+  /**
+   * @generated from field: string day = 1;
+   */
+  day: string;
+
+  /**
+   * @generated from field: sinch.push.events.v1beta1.PushStats total_stats = 2;
+   */
+  totalStats?: PushStats | undefined;
+
+  /**
+   * @generated from field: repeated sinch.push.events.v1beta1.AppDailySummary apps = 3;
+   */
+  apps: AppDailySummary[];
+
+  /**
+   * @generated from field: uint64 event_row_count = 4;
+   */
+  eventRowCount: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp oldest_event_at = 5;
+   */
+  oldestEventAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp start_time = 6;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp end_time = 7;
+   */
+  endTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message sinch.push.events.v1beta1.ProjectDailySummary.
+ * Use `create(ProjectDailySummarySchema)` to create a new message.
+ */
+export const ProjectDailySummarySchema: GenMessage<ProjectDailySummary> = /*@__PURE__*/
+  messageDesc(file_sinch_push_events_v1beta1_events, 5);
 
 /**
  * @generated from message sinch.push.events.v1beta1.GetProjectSummaryRequest
@@ -217,7 +354,7 @@ export type GetProjectSummaryRequest = Message<"sinch.push.events.v1beta1.GetPro
  * Use `create(GetProjectSummaryRequestSchema)` to create a new message.
  */
 export const GetProjectSummaryRequestSchema: GenMessage<GetProjectSummaryRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 4);
+  messageDesc(file_sinch_push_events_v1beta1_events, 6);
 
 /**
  * @generated from message sinch.push.events.v1beta1.GetProjectSummaryResponse
@@ -237,6 +374,31 @@ export type GetProjectSummaryResponse = Message<"sinch.push.events.v1beta1.GetPr
    * @generated from field: repeated sinch.push.events.v1beta1.AppPushStats apps = 3;
    */
   apps: AppPushStats[];
+
+  /**
+   * @generated from field: repeated sinch.push.events.v1beta1.ProjectDailySummary days = 4;
+   */
+  days: ProjectDailySummary[];
+
+  /**
+   * @generated from field: google.protobuf.Timestamp start_time = 5;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp end_time = 6;
+   */
+  endTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: uint64 event_row_count = 7;
+   */
+  eventRowCount: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp oldest_event_at = 8;
+   */
+  oldestEventAt?: Timestamp | undefined;
 };
 
 /**
@@ -244,7 +406,7 @@ export type GetProjectSummaryResponse = Message<"sinch.push.events.v1beta1.GetPr
  * Use `create(GetProjectSummaryResponseSchema)` to create a new message.
  */
 export const GetProjectSummaryResponseSchema: GenMessage<GetProjectSummaryResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 5);
+  messageDesc(file_sinch_push_events_v1beta1_events, 7);
 
 /**
  * @generated from message sinch.push.events.v1beta1.GetAppSummaryRequest
@@ -276,7 +438,7 @@ export type GetAppSummaryRequest = Message<"sinch.push.events.v1beta1.GetAppSumm
  * Use `create(GetAppSummaryRequestSchema)` to create a new message.
  */
 export const GetAppSummaryRequestSchema: GenMessage<GetAppSummaryRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 6);
+  messageDesc(file_sinch_push_events_v1beta1_events, 8);
 
 /**
  * @generated from message sinch.push.events.v1beta1.GetAppSummaryResponse
@@ -296,6 +458,31 @@ export type GetAppSummaryResponse = Message<"sinch.push.events.v1beta1.GetAppSum
    * @generated from field: repeated sinch.push.events.v1beta1.PlatformPushStats platforms = 3;
    */
   platforms: PlatformPushStats[];
+
+  /**
+   * @generated from field: repeated sinch.push.events.v1beta1.AppDailySummary days = 4;
+   */
+  days: AppDailySummary[];
+
+  /**
+   * @generated from field: google.protobuf.Timestamp start_time = 5;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp end_time = 6;
+   */
+  endTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: uint64 event_row_count = 7;
+   */
+  eventRowCount: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp oldest_event_at = 8;
+   */
+  oldestEventAt?: Timestamp | undefined;
 };
 
 /**
@@ -303,7 +490,7 @@ export type GetAppSummaryResponse = Message<"sinch.push.events.v1beta1.GetAppSum
  * Use `create(GetAppSummaryResponseSchema)` to create a new message.
  */
 export const GetAppSummaryResponseSchema: GenMessage<GetAppSummaryResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 7);
+  messageDesc(file_sinch_push_events_v1beta1_events, 9);
 
 /**
  * @generated from message sinch.push.events.v1beta1.ListAppEventsRequest
@@ -368,6 +555,13 @@ export type ListAppEventsRequest = Message<"sinch.push.events.v1beta1.ListAppEve
    * @generated from field: optional sinch.push.events.v1beta1.PushEventType event_type = 12;
    */
   eventType?: PushEventType | undefined;
+
+  /**
+   * Use with daily summary download boundaries
+   *
+   * @generated from field: optional bool end_time_exclusive = 13;
+   */
+  endTimeExclusive?: boolean | undefined;
 };
 
 /**
@@ -375,7 +569,7 @@ export type ListAppEventsRequest = Message<"sinch.push.events.v1beta1.ListAppEve
  * Use `create(ListAppEventsRequestSchema)` to create a new message.
  */
 export const ListAppEventsRequestSchema: GenMessage<ListAppEventsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 8);
+  messageDesc(file_sinch_push_events_v1beta1_events, 10);
 
 /**
  * @generated from message sinch.push.events.v1beta1.ListAppEventsResponse
@@ -397,7 +591,7 @@ export type ListAppEventsResponse = Message<"sinch.push.events.v1beta1.ListAppEv
  * Use `create(ListAppEventsResponseSchema)` to create a new message.
  */
 export const ListAppEventsResponseSchema: GenMessage<ListAppEventsResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 9);
+  messageDesc(file_sinch_push_events_v1beta1_events, 11);
 
 /**
  * @generated from message sinch.push.events.v1beta1.ListMessageEventsRequest
@@ -429,7 +623,7 @@ export type ListMessageEventsRequest = Message<"sinch.push.events.v1beta1.ListMe
  * Use `create(ListMessageEventsRequestSchema)` to create a new message.
  */
 export const ListMessageEventsRequestSchema: GenMessage<ListMessageEventsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 10);
+  messageDesc(file_sinch_push_events_v1beta1_events, 12);
 
 /**
  * @generated from message sinch.push.events.v1beta1.ListMessageEventsResponse
@@ -451,7 +645,7 @@ export type ListMessageEventsResponse = Message<"sinch.push.events.v1beta1.ListM
  * Use `create(ListMessageEventsResponseSchema)` to create a new message.
  */
 export const ListMessageEventsResponseSchema: GenMessage<ListMessageEventsResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 11);
+  messageDesc(file_sinch_push_events_v1beta1_events, 13);
 
 /**
  * @generated from message sinch.push.events.v1beta1.ListTraceEventsRequest
@@ -483,7 +677,7 @@ export type ListTraceEventsRequest = Message<"sinch.push.events.v1beta1.ListTrac
  * Use `create(ListTraceEventsRequestSchema)` to create a new message.
  */
 export const ListTraceEventsRequestSchema: GenMessage<ListTraceEventsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 12);
+  messageDesc(file_sinch_push_events_v1beta1_events, 14);
 
 /**
  * @generated from message sinch.push.events.v1beta1.ListTraceEventsResponse
@@ -505,7 +699,7 @@ export type ListTraceEventsResponse = Message<"sinch.push.events.v1beta1.ListTra
  * Use `create(ListTraceEventsResponseSchema)` to create a new message.
  */
 export const ListTraceEventsResponseSchema: GenMessage<ListTraceEventsResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_events_v1beta1_events, 13);
+  messageDesc(file_sinch_push_events_v1beta1_events, 15);
 
 /**
  * @generated from enum sinch.push.events.v1beta1.PushTrigger
@@ -706,6 +900,15 @@ export enum PushEventType {
    * @generated from enum value: FALLBACK_SENT = 502;
    */
   FALLBACK_SENT = 502,
+
+  /**
+   * OTP: 600-699. Not 3xx: the summaries count eventType DIV 100 = 3 as delivered.
+   *
+   * the user answered an OTP push; the answer is never stored
+   *
+   * @generated from enum value: OTP_RESULT = 600;
+   */
+  OTP_RESULT = 600,
 }
 
 /**

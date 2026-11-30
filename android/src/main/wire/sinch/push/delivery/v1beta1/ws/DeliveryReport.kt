@@ -69,6 +69,19 @@ public class DeliveryReport(
     schemaIndex = 4,
   )
   public val reported_at_unix_millis: Long = 0L,
+  /**
+   * OTP_RESULT only: APPROVED or CANCELLED in approve mode; the code text the
+   * SDK showed, or CANCELLED, in code mode. 1..1024 UTF-8 bytes, no NUL; the
+   * relay Acks anything else with error=invalid_otp_result and does not
+   * forward it. Secret in code mode: never logged, never a metric label.
+   */
+  @field:WireField(
+    tag = 6,
+    adapter = "com.squareup.wire.ProtoAdapter#STRING",
+    label = WireField.Label.OMIT_IDENTITY,
+    schemaIndex = 5,
+  )
+  public val result: String = "",
   unknownFields: ByteString = ByteString.EMPTY,
 ) : AndroidMessage<DeliveryReport, Nothing>(ADAPTER, unknownFields) {
   @Deprecated(
@@ -87,31 +100,34 @@ public class DeliveryReport(
     if (status != other.status) return false
     if (reason != other.reason) return false
     if (reported_at_unix_millis != other.reported_at_unix_millis) return false
+    if (result != other.result) return false
     return true
   }
 
   override fun hashCode(): Int {
-    var result = super.hashCode
-    if (result == 0) {
-      result = unknownFields.hashCode()
-      result = result * 37 + message_id.hashCode()
-      result = result * 37 + sinch_message_id.hashCode()
-      result = result * 37 + status.hashCode()
-      result = result * 37 + reason.hashCode()
-      result = result * 37 + reported_at_unix_millis.hashCode()
-      super.hashCode = result
+    var result_ = super.hashCode
+    if (result_ == 0) {
+      result_ = unknownFields.hashCode()
+      result_ = result_ * 37 + message_id.hashCode()
+      result_ = result_ * 37 + sinch_message_id.hashCode()
+      result_ = result_ * 37 + status.hashCode()
+      result_ = result_ * 37 + reason.hashCode()
+      result_ = result_ * 37 + reported_at_unix_millis.hashCode()
+      result_ = result_ * 37 + result.hashCode()
+      super.hashCode = result_
     }
-    return result
+    return result_
   }
 
   override fun toString(): String {
-    val result = mutableListOf<String>()
-    result += """message_id=${sanitize(message_id)}"""
-    result += """sinch_message_id=${sanitize(sinch_message_id)}"""
-    result += """status=$status"""
-    result += """reason=${sanitize(reason)}"""
-    result += """reported_at_unix_millis=$reported_at_unix_millis"""
-    return result.joinToString(prefix = "DeliveryReport{", separator = ", ", postfix = "}")
+    val result_ = mutableListOf<String>()
+    result_ += """message_id=${sanitize(message_id)}"""
+    result_ += """sinch_message_id=${sanitize(sinch_message_id)}"""
+    result_ += """status=$status"""
+    result_ += """reason=${sanitize(reason)}"""
+    result_ += """reported_at_unix_millis=$reported_at_unix_millis"""
+    result_ += """result=${sanitize(result)}"""
+    return result_.joinToString(prefix = "DeliveryReport{", separator = ", ", postfix = "}")
   }
 
   public fun copy(
@@ -120,9 +136,10 @@ public class DeliveryReport(
     status: Status = this.status,
     reason: String = this.reason,
     reported_at_unix_millis: Long = this.reported_at_unix_millis,
+    result: String = this.result,
     unknownFields: ByteString = this.unknownFields,
   ): DeliveryReport = DeliveryReport(message_id, sinch_message_id, status, reason,
-      reported_at_unix_millis, unknownFields)
+      reported_at_unix_millis, result, unknownFields)
 
   public companion object {
     @JvmField
@@ -152,6 +169,9 @@ public class DeliveryReport(
         if (value.reported_at_unix_millis != 0L) {
           size += ProtoAdapter.INT64.encodedSizeWithTag(5, value.reported_at_unix_millis)
         }
+        if (value.result != "") {
+          size += ProtoAdapter.STRING.encodedSizeWithTag(6, value.result)
+        }
         return size
       }
 
@@ -172,11 +192,17 @@ public class DeliveryReport(
         if (value.reported_at_unix_millis != 0L) {
           ProtoAdapter.INT64.encodeWithTag(writer, 5, value.reported_at_unix_millis)
         }
+        if (value.result != "") {
+          ProtoAdapter.STRING.encodeWithTag(writer, 6, value.result)
+        }
         writer.writeBytes(value.unknownFields)
       }
 
       override fun encode(writer: ReverseProtoWriter, `value`: DeliveryReport) {
         writer.writeBytes(value.unknownFields)
+        if (value.result != "") {
+          ProtoAdapter.STRING.encodeWithTag(writer, 6, value.result)
+        }
         if (value.reported_at_unix_millis != 0L) {
           ProtoAdapter.INT64.encodeWithTag(writer, 5, value.reported_at_unix_millis)
         }
@@ -201,6 +227,7 @@ public class DeliveryReport(
         var status: Status = Status.STATUS_UNSPECIFIED
         var reason: String = ""
         var reported_at_unix_millis: Long = 0L
+        var result: String = ""
         val unknownFields = reader.forEachTag { tag ->
           when (tag) {
             1 -> message_id = ProtoAdapter.STRING.decode(reader)
@@ -212,6 +239,7 @@ public class DeliveryReport(
             }
             4 -> reason = ProtoAdapter.STRING.decode(reader)
             5 -> reported_at_unix_millis = ProtoAdapter.INT64.decode(reader)
+            6 -> result = ProtoAdapter.STRING.decode(reader)
             else -> reader.readUnknownField(tag)
           }
         }
@@ -221,6 +249,7 @@ public class DeliveryReport(
           status = status,
           reason = reason,
           reported_at_unix_millis = reported_at_unix_millis,
+          result = result,
           unknownFields = unknownFields
         )
       }
@@ -237,8 +266,10 @@ public class DeliveryReport(
   }
 
   /**
-   * Numbers 1-4 match sinch.push.relay.v1beta1.DeliveryStatus. Duplicated here
-   * so the WebSocket proto can be parsed without importing the gRPC proto.
+   * Numbers 1-4 and 8 match sinch.push.relay.v1beta1.DeliveryStatus (the
+   * relay casts between the two enums). 5-7 are relay-originated and never
+   * appear on the WebSocket. Duplicated here so the WebSocket proto can be
+   * parsed without importing the gRPC proto.
    */
   public enum class Status(
     override val `value`: Int,
@@ -248,6 +279,13 @@ public class DeliveryReport(
     DISPLAYED(2),
     FAILED(3),
     DISMISSED(4),
+    /**
+     * The user's answer to an OTP push (metadata sinch.push.kind=otp). The
+     * answer is in `result`. An older relay Acks it with
+     * error=unsupported_status; the SDK then sends the result through
+     * SdkService.ReportEvents instead.
+     */
+    OTP_RESULT(8),
     ;
 
     public companion object {
@@ -267,6 +305,7 @@ public class DeliveryReport(
         2 -> DISPLAYED
         3 -> FAILED
         4 -> DISMISSED
+        8 -> OTP_RESULT
         else -> null
       }
     }

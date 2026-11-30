@@ -91,6 +91,10 @@ export interface TransportOptions {
   baseUrl: string;
   useBinaryFormat?: boolean;
   enableLogging?: boolean;
+  /** Fallback credential for this transport when a call supplies no Authorization header. */
+  authToken?: () => string | null;
+  /** Passed to fetch. OTP calls use `'error'`; a redirected response is also rejected. */
+  redirect?: RequestRedirect;
 }
 
 let _authToken: string | null = null;
@@ -205,10 +209,10 @@ export function resolveWsUrl(
   return { url };
 }
 
-const authInterceptor: Interceptor = (next) => async (req) => {
+const authInterceptor = (authToken: () => string | null): Interceptor => (next) => async (req) => {
   // The Swift SDK sends the raw JWT (no `Bearer ` prefix).
-  // Explicit per-call headers win; only fall back to the module token.
-  const token = getAuthToken();
+  // Explicit per-call headers win. The SDK scopes the fallback to the transport's initialization.
+  const token = authToken();
   if (token && !req.header.has('Authorization')) {
     req.header.set('Authorization', token);
   }
@@ -298,7 +302,7 @@ export function buildTransport(opts: TransportOptions): Transport {
   const useBinaryFormat = opts.useBinaryFormat ?? true;
   // Per-request verbose logging has been removed — `enableLogging` is kept on
   // the config for backwards compatibility but currently acts as a no-op.
-  const interceptors: Interceptor[] = [authInterceptor, passthroughInterceptor];
+  const interceptors: Interceptor[] = [authInterceptor(opts.authToken ?? getAuthToken), passthroughInterceptor];
   const contentType = useBinaryFormat
     ? 'application/grpc-web+proto'
     : 'application/grpc-web+json';
@@ -363,7 +367,12 @@ export function buildTransport(opts: TransportOptions): Transport {
           headers: r.header,
           body: body as unknown as BodyInit,
           signal: r.signal,
+          ...(opts.redirect ? { redirect: opts.redirect } : {}),
         });
+        // React Native's XHR-based fetch may ignore `redirect`: check the outcome too.
+        if (opts.redirect === 'error' && (res.redirected === true || (res.url && res.url !== r.url))) {
+          throw new ConnectError('OTP call was redirected', Code.PermissionDenied);
+        }
         const raw = await res.arrayBuffer();
         const buf = new Uint8Array(raw);
         let trailer: Record<string, string> = {};

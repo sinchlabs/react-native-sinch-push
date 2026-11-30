@@ -693,6 +693,7 @@ func makeHarness(
   deviceInfo: DeviceInfoProviding = testDeviceInfo(),
   delivered: DeliveredNotificationLookup = NoDeliveredNotifications(),
   registry: SeenMessageRegistry? = nil,
+  onOtpHint: ((String) -> Void)? = nil,
   onMessage: ((SocketMessageEvent) -> Void)? = nil,
   start: Bool = true
 ) -> SocketHarness {
@@ -716,6 +717,7 @@ func makeHarness(
     deviceInfo: deviceInfo,
     deliveredNotifications: delivered,
     seenRegistry: registry,
+    onOtpHint: onOtpHint,
     callbacks: SocketClient.Callbacks(
       onState: { recorder.record($0) },
       onMessage: {

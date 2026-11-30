@@ -109,6 +109,42 @@ export interface Spec extends TurboModule {
    */
   setSharedReportSession(record: Object | null): Promise<void>;
 
+  /**
+   * Removes the delivered notification(s) of an OTP message id (docs/otp-native-contract.md).
+   * An unknown id resolves.
+   */
+  dismissOtpNotification(requestId: string): Promise<void>;
+
+  /**
+   * Once: the OTP message id of the notification tap that cold-started the app,
+   * else `null` (docs/otp-native-contract.md).
+   */
+  consumeLaunchOtpHint(): Promise<string | null>;
+
+  /**
+   * The opaque OTP template cache blob JS stored with `setOtpTemplateCache`,
+   * or `null`. Native never parses it.
+   */
+  getOtpTemplateCache(): Promise<string | null>;
+
+  /** Stores the OTP template cache blob; `null` clears it. */
+  setOtpTemplateCache(json: string | null): Promise<void>;
+
+  /** Loads a public HTTPS image as a bounded local data URI, or null on failure. */
+  loadOtpMedia(url: string, requestId: string): Promise<string | null>;
+
+  cancelOtpMedia(requestId: string): void;
+
+  /**
+   * Blocks screenshots and recording while the OTP screen is shown (CONTRACT D31). Android:
+   * FLAG_SECURE on the activity window and on the Modal's dialog window (`viewTag` is the react
+   * tag of a view inside the Modal, -1 when unknown). iOS: covers the app-switcher snapshot and
+   * emits `SinchPush:onOtpScreenCaptured`. Resolves with "the screen is being captured right
+   * now" (iOS `UIScreen.isCaptured`, always false on Android). Never rejects for a missing
+   * activity or view.
+   */
+  setOtpScreenSecure(secure: boolean, viewTag: number): Promise<boolean>;
+
   addListener(eventName: string): void;
 
   removeListeners(count: number): void;

@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.sinchpush.socket.SinchNotificationIdentity
 
 /**
  * Posts a system notification so that pushes received via
@@ -109,11 +110,17 @@ internal object SinchPushNotifications {
 
     val launchIntent = context.packageManager
       .getLaunchIntentForPackage(context.packageName)
+    // An OTP notification re-opens the host app with the request id as an extra
+    // (the tap hints JS). Its PendingIntent needs its own request
+    // code: every Sinch message shares one notification id, and extras do not
+    // take part in PendingIntent identity.
+    val otpRequestId = OtpHint.messageId(data)
     val contentIntent = launchIntent?.let {
       it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      if (otpRequestId != null) it.putExtra(OtpHint.EXTRA_REQUEST_ID, otpRequestId)
       PendingIntent.getActivity(
         context,
-        notificationId,
+        if (otpRequestId != null) otpRequestId.hashCode() else notificationId,
         it,
         pendingIntentFlags(updateCurrent = true),
       )
@@ -132,6 +139,30 @@ internal object SinchPushNotifications {
       NotificationManagerCompat.from(context).notify(tag, notificationId, builder.build())
     }
   }
+
+  /**
+   * Cancels the notification of a Sinch message (D18). Its identity is derived
+   * from the message id alone ([SinchNotificationIdentity]), the same pair the
+   * FCM rendering and the socket presenter post under.
+   */
+  fun cancelMessage(context: Context, messageId: String) {
+    val manager = NotificationManagerCompat.from(context)
+    cancelMessage(messageId) { tag, id -> runCatching { manager.cancel(tag, id) } }
+  }
+
+  /**
+   * S8: FCM's own renderer (a `notification` payload, app not running) posts with
+   * `notify(android.notification.tag, 0, ...)` and sinch-push sets that tag to the message id, so
+   * the answer cancels the SDK's identity and FCM's id 0 under the same tag.
+   */
+  internal fun cancelMessage(messageId: String, cancel: (tag: String, id: Int) -> Unit) {
+    val identity = SinchNotificationIdentity.of(messageId)
+    cancel(identity.tag, identity.id)
+    cancel(messageId, FCM_DISPLAY_NOTIFICATION_ID)
+  }
+
+  /** The id `FirebaseMessaging`'s own notification renderer passes to `notify` (verified in firebase-messaging 25.0.1). */
+  internal const val FCM_DISPLAY_NOTIFICATION_ID = 0
 
   private fun pendingIntentFlags(updateCurrent: Boolean): Int {
     var flags = PendingIntent.FLAG_IMMUTABLE

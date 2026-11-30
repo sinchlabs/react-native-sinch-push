@@ -2,16 +2,20 @@ package com.sinchpush
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableArray
+import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
+import com.facebook.react.uimanager.UIManagerHelper
 import com.sinchpush.socket.AndroidDeviceEnvironment
 import com.sinchpush.socket.AndroidSocketLogger
 import com.sinchpush.socket.DeviceInfoChanges
@@ -34,9 +38,20 @@ import com.sinchpush.socket.toJsMap
 import com.sinchpush.socket.toWritableArray
 
 class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
+  private val otpMedia = OtpMediaLoader()
 
   init {
     SinchPushEmitter.attachReactContext(reactContext)
+    if (!legacyOtpCleaned) {
+      legacyOtpCleaned = true
+      LegacyOtpCleanup.run(reactContext.applicationContext)
+    }
+    // A tap on an OTP notification while the app runs hints JS (a cold start is covered by JS listing at start).
+    reactContext.addActivityEventListener(object : BaseActivityEventListener() {
+      override fun onNewIntent(intent: Intent) {
+        OtpHint.messageIdFromIntent(intent)?.let(SinchPushEmitter::onOtpHint)
+      }
+    })
     DeviceInfoChanges.attach(reactContext.applicationContext)
     if (BuildConfig.FCM_AVAILABLE) {
       // Notification channel must exist before posting (API 26+).
@@ -247,6 +262,94 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
     promise.resolve(null)
   }
 
+  fun loadOtpMedia(url: String, requestId: String, promise: Promise) =
+    otpMedia.load(url, requestId) { promise.resolve(it) }
+
+  fun cancelOtpMedia(requestId: String) = otpMedia.cancel(requestId)
+
+  fun getOtpTemplateCache(promise: Promise) {
+    try {
+      promise.resolve(OtpTemplateStore.of(reactContext).read())
+    } catch (t: Throwable) {
+      promise.reject("E_OTP_TEMPLATE_CACHE", t.message ?: t.javaClass.simpleName, t)
+    }
+  }
+
+  fun setOtpTemplateCache(json: String?, promise: Promise) {
+    try {
+      OtpTemplateStore.of(reactContext).write(json)
+      promise.resolve(null)
+    } catch (t: Throwable) {
+      promise.reject("E_OTP_TEMPLATE_CACHE", t.message ?: t.javaClass.simpleName, t)
+    }
+  }
+
+  /** Cancels the notification posted for an OTP message id; an unknown id resolves. */
+  fun dismissOtpNotification(requestId: String?, promise: Promise) {
+    try {
+      if (!requestId.isNullOrEmpty()) {
+        SinchPushNotifications.cancelMessage(reactContext.applicationContext, requestId)
+      }
+      promise.resolve(null)
+    } catch (t: Throwable) {
+      promise.reject("E_OTP_DISMISS", t.message ?: t.javaClass.simpleName, t)
+    }
+  }
+
+  /**
+   * S7: the OTP id on the cold-start launch intent, once. The extras are removed so an activity
+   * recreate does not replay it; later taps arrive through onNewIntent.
+   */
+  fun consumeLaunchOtpHint(promise: Promise) {
+    try {
+      val intent = reactContext.currentActivity?.intent
+      promise.resolve(
+        launchOtpHint.consume(
+          read = { OtpHint.messageIdFromIntent(intent) },
+          clear = {
+            intent?.removeExtra(OtpHint.EXTRA_REQUEST_ID)
+            intent?.removeExtra(OtpHint.KIND_KEY)
+            intent?.removeExtra(OtpHint.MESSAGE_ID_KEY)
+          },
+        ),
+      )
+    } catch (t: Throwable) {
+      promise.reject("E_OTP_LAUNCH_HINT", t.message ?: t.javaClass.simpleName, t)
+    }
+  }
+
+  private val launchOtpHint = LaunchOtpHint()
+
+  private val otpScreenSecurity = OtpScreenSecurity()
+
+  /** FLAG_SECURE on the activity and the Modal's dialog window while the OTP screen shows (D31). */
+  fun setOtpScreenSecure(secure: Boolean, viewTag: Double, promise: Promise) {
+    UiThreadUtil.runOnUiThread {
+      try {
+        if (!secure) {
+          otpScreenSecurity.restore()
+        } else {
+          val activity = reactContext.currentActivity
+          if (activity == null) {
+            Log.w(TAG, "setOtpScreenSecure: no current activity")
+          } else {
+            val tag = viewTag.toInt()
+            val view = try {
+              if (tag > 0) UIManagerHelper.getUIManagerForReactTag(reactContext, tag)?.resolveView(tag) else null
+            } catch (t: Throwable) {
+              Log.w(TAG, "setOtpScreenSecure: view $tag not resolved: ${t.javaClass.simpleName}")
+              null
+            }
+            otpScreenSecurity.secure(activity, view?.rootView)
+          }
+        }
+      } catch (t: Throwable) {
+        Log.w(TAG, "setOtpScreenSecure failed: ${t.javaClass.simpleName}")
+      }
+      promise.resolve(false)
+    }
+  }
+
   /**
    * The provider-push reports waiting to be flushed, oldest first.
    *
@@ -354,6 +457,9 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
   companion object {
     const val NAME = "SinchPush"
     private const val TAG = "SinchPush"
+
+    @Volatile
+    private var legacyOtpCleaned = false
 
     /**
      * Must outlast the JS flusher's worst case (up to five failed attempts with

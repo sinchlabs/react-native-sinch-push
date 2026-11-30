@@ -84,9 +84,10 @@ class RelayGoldenVectorsTest {
     @Test
     fun `loaded the fixture the relay generated`() {
         assertEquals("fixture schema version", 1, golden.int("version"))
-        // 48 = 19 client_to_server + 29 server_to_client: four Hello vectors carry
-        // the device-info fields 9-12 and RELAY_DISABLED.
-        assertEquals("positive vectors", 48, frames.size)
+        // 52 = 23 client_to_server + 29 server_to_client: four Hello vectors carry
+        // the device-info fields 9-12 and RELAY_DISABLED, four DeliveryReports the
+        // OTP_RESULT status 8 and `result` (field 6).
+        assertEquals("positive vectors", 52, frames.size)
         assertEquals("negative cases", 14, negativeCases.size)
         assertTrue("framing is documented in the fixture", golden.string("framing").isNotEmpty())
     }
@@ -315,6 +316,7 @@ class RelayGoldenVectorsTest {
                         ?: DeliveryReport.Status.STATUS_UNSPECIFIED,
                     reason = fields.str(4),
                     reported_at_unix_millis = fields.num(5),
+                    result = fields.str(6),
                 )
                 else -> error("no encoder for $name (${payloadName(vector)})")
             }
@@ -338,7 +340,7 @@ class RelayGoldenVectorsTest {
         "hello" -> (1..12).toList()
         "pong" -> listOf(1)
         "poll" -> emptyList()
-        "delivery_report" -> (1..5).toList()
+        "delivery_report" -> (1..6).toList()
         else -> error("no encoder for $payloadType")
     }
 

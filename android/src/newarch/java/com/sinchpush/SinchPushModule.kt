@@ -61,6 +61,24 @@ class SinchPushModule(reactContext: ReactApplicationContext) :
   override fun setSharedReportSession(record: ReadableMap?, promise: Promise) =
     impl.setSharedReportSession(record, promise)
 
+  override fun getOtpTemplateCache(promise: Promise) = impl.getOtpTemplateCache(promise)
+
+  override fun setOtpTemplateCache(json: String?, promise: Promise) =
+    impl.setOtpTemplateCache(json, promise)
+
+  override fun loadOtpMedia(url: String, requestId: String, promise: Promise) =
+    impl.loadOtpMedia(url, requestId, promise)
+
+  override fun cancelOtpMedia(requestId: String) = impl.cancelOtpMedia(requestId)
+
+  override fun dismissOtpNotification(requestId: String, promise: Promise) =
+    impl.dismissOtpNotification(requestId, promise)
+
+  override fun consumeLaunchOtpHint(promise: Promise) = impl.consumeLaunchOtpHint(promise)
+
+  override fun setOtpScreenSecure(secure: Boolean, viewTag: Double, promise: Promise) =
+    impl.setOtpScreenSecure(secure, viewTag, promise)
+
   override fun addListener(eventName: String?) = impl.addListener(eventName)
 
   override fun removeListeners(count: Double) = impl.removeListeners(count)

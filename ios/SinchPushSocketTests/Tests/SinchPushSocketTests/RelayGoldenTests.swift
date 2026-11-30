@@ -247,11 +247,11 @@ final class RelayGoldenTests: XCTestCase {
   func testLoadedTheFixtureTheRelayGenerated() throws {
     let golden = try GoldenFixture.load()
     XCTAssertEqual(golden.version, 1)
-    // 48 = 19 client_to_server + 29 server_to_client: four of the client frames
-    // are the device-info Hellos. A count, not just a non-empty check: a
+    // 52 = 23 client_to_server + 29 server_to_client: four of the client frames
+    // are the device-info Hellos, four more the OTP_RESULT DeliveryReports. A count, not just a non-empty check: a
     // truncated fixture has to fail here rather than make every loop below pass
     // over fewer vectors.
-    XCTAssertEqual(golden.frames.count, 48)
+    XCTAssertEqual(golden.frames.count, 52)
     XCTAssertEqual(golden.negativeCases.count, 14)
   }
 

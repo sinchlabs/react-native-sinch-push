@@ -1,7 +1,7 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  testMatch: ['<rootDir>/__tests__/**/*.test.ts'],
+  testMatch: ['<rootDir>/__tests__/**/*.test.ts', '<rootDir>/__tests__/**/*.test.tsx'],
   // Use the test-specific tsconfig (verbatimModuleSyntax off, CommonJS emit)
   // since the project tsconfig.json has verbatimModuleSyntax: true + module:
   // ESNext which clashes with ts-jest's CJS output.

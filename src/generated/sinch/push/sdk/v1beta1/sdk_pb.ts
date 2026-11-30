@@ -2,8 +2,8 @@
 // @generated from file sinch/push/sdk/v1beta1/sdk.proto (package sinch.push.sdk.v1beta1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_empty } from "@bufbuild/protobuf/wkt";
 import type { PushEventType } from "../../events/v1beta1/events_pb";
@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file sinch/push/sdk/v1beta1/sdk.proto.
  */
 export const file_sinch_push_sdk_v1beta1_sdk: GenFile = /*@__PURE__*/
-  fileDesc("CiBzaW5jaC9wdXNoL3Nkay92MWJldGExL3Nkay5wcm90bxIWc2luY2gucHVzaC5zZGsudjFiZXRhMSKGBAoQU3Vic2NyaWJlUmVxdWVzdBITCgZjb25maWcYASABKAlIAIgBARISCgV0b2tlbhgCIAEoCUgBiAEBEhYKCWNvbmZpZ19pZBgDIAEoCUgCiAEBEhkKDGRldmljZV90b2tlbhgEIAEoCUgDiAEBEhwKD2luc3RhbGxhdGlvbl9pZBgFIAEoCUgEiAEBEj0KCHBsYXRmb3JtGAYgASgOMiYuc2luY2gucHVzaC52MWJldGExLnJlc291cmNlcy5QbGF0Zm9ybUgFiAEBEhcKCm9zX3ZlcnNpb24YByABKAlIBogBARIYCgtzZGtfdmVyc2lvbhgIIAEoCUgHiAEBEhYKCWJ1bmRsZV9pZBgJIAEoCUgIiAEBElUKEmJhY2tncm91bmRfc2VydmljZRgKIAEoDjI0LnNpbmNoLnB1c2gudjFiZXRhMS5yZXNvdXJjZXMuQmFja2dyb3VuZFNlcnZpY2VTdGF0ZUgJiAEBQgkKB19jb25maWdCCAoGX3Rva2VuQgwKCl9jb25maWdfaWRCDwoNX2RldmljZV90b2tlbkISChBfaW5zdGFsbGF0aW9uX2lkQgsKCV9wbGF0Zm9ybUINCgtfb3NfdmVyc2lvbkIOCgxfc2RrX3ZlcnNpb25CDAoKX2J1bmRsZV9pZEIVChNfYmFja2dyb3VuZF9zZXJ2aWNlIkEKEVN1YnNjcmliZVJlc3BvbnNlEhoKDXN1YnNjcmliZXJfaWQYASABKAlIAIgBAUIQCg5fc3Vic2NyaWJlcl9pZCKkAQoSVW5zdWJzY3JpYmVSZXF1ZXN0EhMKBmNvbmZpZxgBIAEoCUgAiAEBEhIKBXRva2VuGAIgASgJSAGIAQESFgoJY29uZmlnX2lkGAMgASgJSAKIAQESGQoMZGV2aWNlX3Rva2VuGAQgASgJSAOIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuIqUBChNHZXRQdWJsaWNLZXlSZXF1ZXN0EhMKBmNvbmZpZxgBIAEoCUgAiAEBEhIKBXRva2VuGAIgASgJSAGIAQESFgoJY29uZmlnX2lkGAMgASgJSAKIAQESGQoMZGV2aWNlX3Rva2VuGAQgASgJSAOIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuIioKFEdldFB1YmxpY0tleVJlc3BvbnNlEhIKCnB1YmxpY19rZXkYASABKAkiOwoNR3JvdXBzUmVxdWVzdBIVCg1zdWJzY3JpYmVyX2lkGAEgASgJEhMKC2dyb3VwX25hbWVzGAIgAygJIikKEEdldEdyb3Vwc1JlcXVlc3QSFQoNc3Vic2NyaWJlcl9pZBgBIAEoCSIoChFHZXRHcm91cHNSZXNwb25zZRITCgtncm91cF9uYW1lcxgBIAMoCSKgAQoNUmVwb3J0ZWRFdmVudBISCgptZXNzYWdlX2lkGAEgASgJEhUKDXN1YnNjcmliZXJfaWQYAiABKAkSFwoKZ3JvdXBfbmFtZRgDIAEoCUgAiAEBEjwKCmV2ZW50X3R5cGUYBCABKA4yKC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hFdmVudFR5cGVCDQoLX2dyb3VwX25hbWUiTAoTUmVwb3J0RXZlbnRzUmVxdWVzdBI1CgZldmVudHMYASADKAsyJS5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlcG9ydGVkRXZlbnQyjAUKClNka1NlcnZpY2USYgoJU3Vic2NyaWJlEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXNwb25zZSIAElMKC1Vuc3Vic2NyaWJlEiouc2luY2gucHVzaC5zZGsudjFiZXRhMS5VbnN1YnNjcmliZVJlcXVlc3QaFi5nb29nbGUucHJvdG9idWYuRW1wdHkiABJrCgxHZXRQdWJsaWNLZXkSKy5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlcXVlc3QaLC5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlc3BvbnNlIgASTQoKSm9pbkdyb3VwcxIlLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuR3JvdXBzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEk4KC0xlYXZlR3JvdXBzEiUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5Hcm91cHNSZXF1ZXN0GhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5IgASYgoJR2V0R3JvdXBzEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXNwb25zZSIAElUKDFJlcG9ydEV2ZW50cxIrLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVwb3J0RXZlbnRzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAYgZwcm90bzM", [file_google_protobuf_empty, file_sinch_push_events_v1beta1_events, file_sinch_push_v1beta1_resources]);
+  fileDesc("CiBzaW5jaC9wdXNoL3Nkay92MWJldGExL3Nkay5wcm90bxIWc2luY2gucHVzaC5zZGsudjFiZXRhMSKGBAoQU3Vic2NyaWJlUmVxdWVzdBITCgZjb25maWcYASABKAlIAIgBARISCgV0b2tlbhgCIAEoCUgBiAEBEhYKCWNvbmZpZ19pZBgDIAEoCUgCiAEBEhkKDGRldmljZV90b2tlbhgEIAEoCUgDiAEBEhwKD2luc3RhbGxhdGlvbl9pZBgFIAEoCUgEiAEBEj0KCHBsYXRmb3JtGAYgASgOMiYuc2luY2gucHVzaC52MWJldGExLnJlc291cmNlcy5QbGF0Zm9ybUgFiAEBEhcKCm9zX3ZlcnNpb24YByABKAlIBogBARIYCgtzZGtfdmVyc2lvbhgIIAEoCUgHiAEBEhYKCWJ1bmRsZV9pZBgJIAEoCUgIiAEBElUKEmJhY2tncm91bmRfc2VydmljZRgKIAEoDjI0LnNpbmNoLnB1c2gudjFiZXRhMS5yZXNvdXJjZXMuQmFja2dyb3VuZFNlcnZpY2VTdGF0ZUgJiAEBQgkKB19jb25maWdCCAoGX3Rva2VuQgwKCl9jb25maWdfaWRCDwoNX2RldmljZV90b2tlbkISChBfaW5zdGFsbGF0aW9uX2lkQgsKCV9wbGF0Zm9ybUINCgtfb3NfdmVyc2lvbkIOCgxfc2RrX3ZlcnNpb25CDAoKX2J1bmRsZV9pZEIVChNfYmFja2dyb3VuZF9zZXJ2aWNlIkEKEVN1YnNjcmliZVJlc3BvbnNlEhoKDXN1YnNjcmliZXJfaWQYASABKAlIAIgBAUIQCg5fc3Vic2NyaWJlcl9pZCKkAQoSVW5zdWJzY3JpYmVSZXF1ZXN0EhMKBmNvbmZpZxgBIAEoCUgAiAEBEhIKBXRva2VuGAIgASgJSAGIAQESFgoJY29uZmlnX2lkGAMgASgJSAKIAQESGQoMZGV2aWNlX3Rva2VuGAQgASgJSAOIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuIqUBChNHZXRQdWJsaWNLZXlSZXF1ZXN0EhMKBmNvbmZpZxgBIAEoCUgAiAEBEhIKBXRva2VuGAIgASgJSAGIAQESFgoJY29uZmlnX2lkGAMgASgJSAKIAQESGQoMZGV2aWNlX3Rva2VuGAQgASgJSAOIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuIioKFEdldFB1YmxpY0tleVJlc3BvbnNlEhIKCnB1YmxpY19rZXkYASABKAkiOwoNR3JvdXBzUmVxdWVzdBIVCg1zdWJzY3JpYmVyX2lkGAEgASgJEhMKC2dyb3VwX25hbWVzGAIgAygJIikKEEdldEdyb3Vwc1JlcXVlc3QSFQoNc3Vic2NyaWJlcl9pZBgBIAEoCSIoChFHZXRHcm91cHNSZXNwb25zZRITCgtncm91cF9uYW1lcxgBIAMoCSKgAQoNUmVwb3J0ZWRFdmVudBISCgptZXNzYWdlX2lkGAEgASgJEhUKDXN1YnNjcmliZXJfaWQYAiABKAkSFwoKZ3JvdXBfbmFtZRgDIAEoCUgAiAEBEjwKCmV2ZW50X3R5cGUYBCABKA4yKC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hFdmVudFR5cGVCDQoLX2dyb3VwX25hbWUiTAoTUmVwb3J0RXZlbnRzUmVxdWVzdBI1CgZldmVudHMYASADKAsyJS5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlcG9ydGVkRXZlbnQiuwEKCk90cFJlcXVlc3QSEgoKbWVzc2FnZV9pZBgBIAEoCRItCgRtb2RlGAIgASgOMh8uc2luY2gucHVzaC5zZGsudjFiZXRhMS5PdHBNb2RlEhEKBGNvZGUYAyABKAlIAIgBARIfChdleHBpcmVzX2F0X3VuaXhfc2Vjb25kcxgEIAEoAxITCgt0ZW1wbGF0ZV9pZBgFIAEoCRIYChB0ZW1wbGF0ZV92ZXJzaW9uGAYgASgNQgcKBV9jb2RlIkcKHUxpc3RQZW5kaW5nT3RwUmVxdWVzdHNSZXF1ZXN0EhcKCm1lc3NhZ2VfaWQYASABKAlIAIgBAUINCgtfbWVzc2FnZV9pZCJWCh5MaXN0UGVuZGluZ090cFJlcXVlc3RzUmVzcG9uc2USNAoIcmVxdWVzdHMYASADKAsyIi5zaW5jaC5wdXNoLnNkay52MWJldGExLk90cFJlcXVlc3QiNwoRUmVzcG9uZE90cFJlcXVlc3QSEgoKbWVzc2FnZV9pZBgBIAEoCRIOCgZyZXN1bHQYAiABKAkirgEKElJlc3BvbmRPdHBSZXNwb25zZRJDCgdvdXRjb21lGAEgASgOMjIuc2luY2gucHVzaC5zZGsudjFiZXRhMS5SZXNwb25kT3RwUmVzcG9uc2UuT3V0Y29tZSJTCgdPdXRjb21lEhcKE09VVENPTUVfVU5TUEVDSUZJRUQQABIMCghBQ0NFUFRFRBABEhQKEEFMUkVBRFlfQU5TV0VSRUQQAhILCgdFWFBJUkVEEAMiQQoVR2V0T3RwVGVtcGxhdGVSZXF1ZXN0EhgKC3RlbXBsYXRlX2lkGAEgASgJSACIAQFCDgoMX3RlbXBsYXRlX2lkIjcKCU90cEJ1dHRvbhINCgVjb2xvchgBIAEoCRIMCgR0ZXh0GAIgASgJEg0KBXN0eWxlGAMgASgJIoECChZHZXRPdHBUZW1wbGF0ZVJlc3BvbnNlEhMKC3RlbXBsYXRlX2lkGAEgASgJEg8KB3ZlcnNpb24YAiABKA0SGAoQYmFja2dyb3VuZF9jb2xvchgDIAEoCRINCgV0aXRsZRgEIAEoCRIQCghzdWJ0aXRsZRgFIAEoCRIRCglpbWFnZV91cmwYBiABKAkSOQoOcHJpbWFyeV9idXR0b24YByABKAsyIS5zaW5jaC5wdXNoLnNkay52MWJldGExLk90cEJ1dHRvbhI4Cg1jYW5jZWxfYnV0dG9uGAggASgLMiEuc2luY2gucHVzaC5zZGsudjFiZXRhMS5PdHBCdXR0b24qTAoHT3RwTW9kZRIYChRPVFBfTU9ERV9VTlNQRUNJRklFRBAAEhEKDU9UUF9NT0RFX0NPREUQARIUChBPVFBfTU9ERV9BUFBST1ZFEAIy8gcKClNka1NlcnZpY2USYgoJU3Vic2NyaWJlEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXNwb25zZSIAElMKC1Vuc3Vic2NyaWJlEiouc2luY2gucHVzaC5zZGsudjFiZXRhMS5VbnN1YnNjcmliZVJlcXVlc3QaFi5nb29nbGUucHJvdG9idWYuRW1wdHkiABJrCgxHZXRQdWJsaWNLZXkSKy5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlcXVlc3QaLC5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlc3BvbnNlIgASTQoKSm9pbkdyb3VwcxIlLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuR3JvdXBzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEk4KC0xlYXZlR3JvdXBzEiUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5Hcm91cHNSZXF1ZXN0GhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5IgASYgoJR2V0R3JvdXBzEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXNwb25zZSIAElUKDFJlcG9ydEV2ZW50cxIrLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVwb3J0RXZlbnRzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEokBChZMaXN0UGVuZGluZ090cFJlcXVlc3RzEjUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5MaXN0UGVuZGluZ090cFJlcXVlc3RzUmVxdWVzdBo2LnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuTGlzdFBlbmRpbmdPdHBSZXF1ZXN0c1Jlc3BvbnNlIgASZQoKUmVzcG9uZE90cBIpLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVzcG9uZE90cFJlcXVlc3QaKi5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlc3BvbmRPdHBSZXNwb25zZSIAEnEKDkdldE90cFRlbXBsYXRlEi0uc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRPdHBUZW1wbGF0ZVJlcXVlc3QaLi5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldE90cFRlbXBsYXRlUmVzcG9uc2UiAGIGcHJvdG8z", [file_google_protobuf_empty, file_sinch_push_events_v1beta1_events, file_sinch_push_v1beta1_resources]);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.SubscribeRequest
@@ -302,6 +302,315 @@ export const ReportEventsRequestSchema: GenMessage<ReportEventsRequest> = /*@__P
   messageDesc(file_sinch_push_sdk_v1beta1_sdk, 9);
 
 /**
+ * @generated from message sinch.push.sdk.v1beta1.OtpRequest
+ */
+export type OtpRequest = Message<"sinch.push.sdk.v1beta1.OtpRequest"> & {
+  /**
+   * = tracking_id = sinch.push.message_id; the request id
+   *
+   * @generated from field: string message_id = 1;
+   */
+  messageId: string;
+
+  /**
+   * @generated from field: sinch.push.sdk.v1beta1.OtpMode mode = 2;
+   */
+  mode: OtpMode;
+
+  /**
+   * OTP_MODE_CODE only, 4-10 digits. Sent only over this call.
+   *
+   * @generated from field: optional string code = 3;
+   */
+  code?: string | undefined;
+
+  /**
+   * @generated from field: int64 expires_at_unix_seconds = 4;
+   */
+  expiresAtUnixSeconds: bigint;
+
+  /**
+   * @generated from field: string template_id = 5;
+   */
+  templateId: string;
+
+  /**
+   * >= 1; refetch the template when newer than the cached copy
+   *
+   * @generated from field: uint32 template_version = 6;
+   */
+  templateVersion: number;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.OtpRequest.
+ * Use `create(OtpRequestSchema)` to create a new message.
+ */
+export const OtpRequestSchema: GenMessage<OtpRequest> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 10);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.ListPendingOtpRequestsRequest
+ */
+export type ListPendingOtpRequestsRequest = Message<"sinch.push.sdk.v1beta1.ListPendingOtpRequestsRequest"> & {
+  /**
+   * Set = return only this request (push or tap). Empty = every pending request.
+   *
+   * @generated from field: optional string message_id = 1;
+   */
+  messageId?: string | undefined;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.ListPendingOtpRequestsRequest.
+ * Use `create(ListPendingOtpRequestsRequestSchema)` to create a new message.
+ */
+export const ListPendingOtpRequestsRequestSchema: GenMessage<ListPendingOtpRequestsRequest> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 11);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.ListPendingOtpRequestsResponse
+ */
+export type ListPendingOtpRequestsResponse = Message<"sinch.push.sdk.v1beta1.ListPendingOtpRequestsResponse"> & {
+  /**
+   * pending and unexpired only, oldest first
+   *
+   * @generated from field: repeated sinch.push.sdk.v1beta1.OtpRequest requests = 1;
+   */
+  requests: OtpRequest[];
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.ListPendingOtpRequestsResponse.
+ * Use `create(ListPendingOtpRequestsResponseSchema)` to create a new message.
+ */
+export const ListPendingOtpRequestsResponseSchema: GenMessage<ListPendingOtpRequestsResponse> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 12);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.RespondOtpRequest
+ */
+export type RespondOtpRequest = Message<"sinch.push.sdk.v1beta1.RespondOtpRequest"> & {
+  /**
+   * @generated from field: string message_id = 1;
+   */
+  messageId: string;
+
+  /**
+   * Approve mode "APPROVED" | "CANCELLED"; code mode "CONFIRMED" | "CANCELLED".
+   * Anything else -> INVALID_ARGUMENT.
+   *
+   * @generated from field: string result = 2;
+   */
+  result: string;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.RespondOtpRequest.
+ * Use `create(RespondOtpRequestSchema)` to create a new message.
+ */
+export const RespondOtpRequestSchema: GenMessage<RespondOtpRequest> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 13);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.RespondOtpResponse
+ */
+export type RespondOtpResponse = Message<"sinch.push.sdk.v1beta1.RespondOtpResponse"> & {
+  /**
+   * @generated from field: sinch.push.sdk.v1beta1.RespondOtpResponse.Outcome outcome = 1;
+   */
+  outcome: RespondOtpResponse_Outcome;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.RespondOtpResponse.
+ * Use `create(RespondOtpResponseSchema)` to create a new message.
+ */
+export const RespondOtpResponseSchema: GenMessage<RespondOtpResponse> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 14);
+
+/**
+ * @generated from enum sinch.push.sdk.v1beta1.RespondOtpResponse.Outcome
+ */
+export enum RespondOtpResponse_Outcome {
+  /**
+   * @generated from enum value: OUTCOME_UNSPECIFIED = 0;
+   */
+  OUTCOME_UNSPECIFIED = 0,
+
+  /**
+   * this answer is the request's answer (also on a same-value retry)
+   *
+   * @generated from enum value: ACCEPTED = 1;
+   */
+  ACCEPTED = 1,
+
+  /**
+   * another answer won (e.g. another device)
+   *
+   * @generated from enum value: ALREADY_ANSWERED = 2;
+   */
+  ALREADY_ANSWERED = 2,
+
+  /**
+   * too late; the customer already treats it as expired
+   *
+   * @generated from enum value: EXPIRED = 3;
+   */
+  EXPIRED = 3,
+}
+
+/**
+ * Describes the enum sinch.push.sdk.v1beta1.RespondOtpResponse.Outcome.
+ */
+export const RespondOtpResponse_OutcomeSchema: GenEnum<RespondOtpResponse_Outcome> = /*@__PURE__*/
+  enumDesc(file_sinch_push_sdk_v1beta1_sdk, 14, 0);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.GetOtpTemplateRequest
+ */
+export type GetOtpTemplateRequest = Message<"sinch.push.sdk.v1beta1.GetOtpTemplateRequest"> & {
+  /**
+   * Empty = the project's default template. Charset [A-Za-z0-9_.~-], 1..64.
+   *
+   * @generated from field: optional string template_id = 1;
+   */
+  templateId?: string | undefined;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.GetOtpTemplateRequest.
+ * Use `create(GetOtpTemplateRequestSchema)` to create a new message.
+ */
+export const GetOtpTemplateRequestSchema: GenMessage<GetOtpTemplateRequest> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 15);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.OtpButton
+ */
+export type OtpButton = Message<"sinch.push.sdk.v1beta1.OtpButton"> & {
+  /**
+   * #RRGGBB or #RRGGBBAA
+   *
+   * @generated from field: string color = 1;
+   */
+  color: string;
+
+  /**
+   * 1..40 chars
+   *
+   * @generated from field: string text = 2;
+   */
+  text: string;
+
+  /**
+   * "filled" | "outlined" | "text" (string, not enum, so older SDKs can fall back)
+   *
+   * @generated from field: string style = 3;
+   */
+  style: string;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.OtpButton.
+ * Use `create(OtpButtonSchema)` to create a new message.
+ */
+export const OtpButtonSchema: GenMessage<OtpButton> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 16);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.GetOtpTemplateResponse
+ */
+export type GetOtpTemplateResponse = Message<"sinch.push.sdk.v1beta1.GetOtpTemplateResponse"> & {
+  /**
+   * @generated from field: string template_id = 1;
+   */
+  templateId: string;
+
+  /**
+   * >= 1; bump on every content change
+   *
+   * @generated from field: uint32 version = 2;
+   */
+  version: number;
+
+  /**
+   * #RRGGBB or #RRGGBBAA
+   *
+   * @generated from field: string background_color = 3;
+   */
+  backgroundColor: string;
+
+  /**
+   * 1..120 chars
+   *
+   * @generated from field: string title = 4;
+   */
+  title: string;
+
+  /**
+   * 0..300 chars
+   *
+   * @generated from field: string subtitle = 5;
+   */
+  subtitle: string;
+
+  /**
+   * empty or https URL, <= 2048 chars
+   *
+   * @generated from field: string image_url = 6;
+   */
+  imageUrl: string;
+
+  /**
+   * @generated from field: sinch.push.sdk.v1beta1.OtpButton primary_button = 7;
+   */
+  primaryButton?: OtpButton | undefined;
+
+  /**
+   * @generated from field: sinch.push.sdk.v1beta1.OtpButton cancel_button = 8;
+   */
+  cancelButton?: OtpButton | undefined;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.GetOtpTemplateResponse.
+ * Use `create(GetOtpTemplateResponseSchema)` to create a new message.
+ */
+export const GetOtpTemplateResponseSchema: GenMessage<GetOtpTemplateResponse> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 17);
+
+/**
+ * @generated from enum sinch.push.sdk.v1beta1.OtpMode
+ */
+export enum OtpMode {
+  /**
+   * @generated from enum value: OTP_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * show the code; buttons Confirm / Cancel
+   *
+   * @generated from enum value: OTP_MODE_CODE = 1;
+   */
+  CODE = 1,
+
+  /**
+   * no code; buttons Approve / Cancel
+   *
+   * @generated from enum value: OTP_MODE_APPROVE = 2;
+   */
+  APPROVE = 2,
+}
+
+/**
+ * Describes the enum sinch.push.sdk.v1beta1.OtpMode.
+ */
+export const OtpModeSchema: GenEnum<OtpMode> = /*@__PURE__*/
+  enumDesc(file_sinch_push_sdk_v1beta1_sdk, 0);
+
+/**
  *
  * Providing unified public interface for Sinch Push SDK.
  * Facade service.
@@ -372,6 +681,42 @@ export const SdkService: GenService<{
     methodKind: "unary";
     input: typeof ReportEventsRequestSchema;
     output: typeof EmptySchema;
+  },
+  /**
+   * --- OTP (Chat JWT like every SdkService call; the user comes from the JWT) ---
+   * The OTP push carries only sinch.push.kind=otp and sinch.push.message_id.
+   * The SDK fetches the request here: on the push, on a notification tap and
+   * when the app comes to the foreground. Returns only the JWT user's pending,
+   * unexpired requests for the JWT's app.
+   *
+   * @generated from rpc sinch.push.sdk.v1beta1.SdkService.ListPendingOtpRequests
+   */
+  listPendingOtpRequests: {
+    methodKind: "unary";
+    input: typeof ListPendingOtpRequestsRequestSchema;
+    output: typeof ListPendingOtpRequestsResponseSchema;
+  },
+  /**
+   * The user's answer. First answer per request wins; repeating the same answer
+   * is idempotent (ACCEPTED again), so the SDK can retry safely.
+   *
+   * @generated from rpc sinch.push.sdk.v1beta1.SdkService.RespondOtp
+   */
+  respondOtp: {
+    methodKind: "unary";
+    input: typeof RespondOtpRequestSchema;
+    output: typeof RespondOtpResponseSchema;
+  },
+  /**
+   * The look of the OTP screen. The SDK calls it only when the request's
+   * template_version is newer than its cached copy.
+   *
+   * @generated from rpc sinch.push.sdk.v1beta1.SdkService.GetOtpTemplate
+   */
+  getOtpTemplate: {
+    methodKind: "unary";
+    input: typeof GetOtpTemplateRequestSchema;
+    output: typeof GetOtpTemplateResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_sinch_push_sdk_v1beta1_sdk, 0);

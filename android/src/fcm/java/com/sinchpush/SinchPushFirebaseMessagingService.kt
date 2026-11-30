@@ -3,6 +3,7 @@ package com.sinchpush
 import android.content.Intent
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.sinchpush.socket.ActivityManagerAppVisibility
 import com.sinchpush.socket.NativeReports
 import com.sinchpush.socket.SharedReportOutbox
 import com.sinchpush.socket.SharedSeenSet
@@ -93,6 +94,9 @@ class SinchPushFirebaseMessagingService : FirebaseMessagingService() {
           notificationId = notificationId,
         )
       },
+      // OTP: a hint for JS before any notification; none while visible.
+      otpHint = SinchPushEmitter::onOtpHint,
+      appVisible = { ActivityManagerAppVisibility().isVisible() },
     ).handle(
       fcmMessageId = message.messageId,
       data = message.data,

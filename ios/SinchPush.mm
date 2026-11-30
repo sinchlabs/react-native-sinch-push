@@ -32,6 +32,21 @@ static NSString *const kEventPushReceived = @"SinchPush:onPushReceived";
 static NSString *const kEventSocketMessage = @"SinchPush:onSocketMessage";
 static NSString *const kEventSocketState = @"SinchPush:onSocketState";
 static NSString *const kEventReportQueued = @"SinchPush:onReportQueued";
+/** An OTP push or relay message arrived; body `{messageId}`. A hint only: JS fetches the request. */
+static NSString *const kEventOtpHint = @"SinchPush:onOtpHint";
+/** iOS: `UIScreen.isCaptured` changed while the OTP screen is secured; body `{captured: BOOL}` (D31). */
+static NSString *const kEventOtpScreenCaptured = @"SinchPush:onOtpScreenCaptured";
+/** Tag of the opaque cover view put over each window while the app is inactive (D31). */
+static const NSInteger kOtpCoverTag = 0x51C0DE;
+
+/** Banner, list and sound: what a foreground notification presents unless it is suppressed. */
+static UNNotificationPresentationOptions SinchPushDefaultPresentationOptions(void) {
+  if (@available(iOS 14.0, *)) {
+    return UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList |
+           UNNotificationPresentationOptionSound;
+  }
+  return UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound;
+}
 /** A background push left a DELIVERED report for JS to flush; JS answers `completeBackgroundWake`. */
 static NSString *const kEventBackgroundWake = @"SinchPushBackgroundWake";
 
@@ -83,6 +98,100 @@ static void SinchPushFinishWake(NSString *wakeId, UIBackgroundFetchResult result
   handler(result);
 }
 
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+/**
+ * S7: the one handoff of a default-action OTP tap, used by both delegates: emitted to JS's ready OTP
+ * hint listener, else kept for consumeLaunchOtpHint. One lock decides (SinchPushLaunchOtpHint).
+ */
+static void SinchPushHandOffOtpTap(NSDictionary *userInfo) {
+  NSString *tappedId = [SinchPushOtpPolicy messageIdOf:userInfo];
+  if (tappedId.length == 0) { return; }
+  [SinchPushLaunchOtpHint.shared handOff:tappedId emit:^{
+    [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:userInfo];
+  }];
+}
+#endif
+
+/**
+ * S7: a minimal delegate installed at app launch, before the bridge creates the module. The system
+ * hands a cold-start notification tap to whatever delegate exists shortly after launch, and the
+ * module's own install (a `dispatch_async` in `init`) comes too late for it. Installed from a
+ * `UIApplicationDidFinishLaunchingNotification` observer: it runs on the main thread right after the
+ * host's `didFinishLaunching` returned, so a delegate the host set there is already in place and is
+ * chained to. It only buffers the OTP tap id; when the module installs itself it takes
+ * `previousDelegate` as its own previous one, so this delegate drops out of the chain.
+ */
+@interface SinchPushEarlyDelegate : NSObject <UNUserNotificationCenterDelegate>
+@property(nonatomic, weak) id<UNUserNotificationCenterDelegate> previousDelegate;
+@end
+
+@implementation SinchPushEarlyDelegate
+
++ (void)load {
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:UIApplicationDidFinishLaunchingNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+    if ([NSBundle mainBundle].bundleIdentifier.length == 0) { return; }
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    id<UNUserNotificationCenterDelegate> current = center.delegate;
+    // The module already owns the delegate (it did everything this one does).
+    if ([current isKindOfClass:[SinchPush class]]) { return; }
+    static SinchPushEarlyDelegate *early;
+    early = [SinchPushEarlyDelegate new];
+    early.previousDelegate = current;
+    center.delegate = early;
+  }];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  // S2: an OTP payload never reaches the previous delegate. M2: with no previous delegate the
+  // system's own foreground behaviour (present nothing) stands until the module takes over.
+  BOOL forwards = [SinchPushOtpPolicy
+      launchDelegateForwards:(notification.request.content.userInfo ?: @{})
+         hasPreviousDelegate:[self.previousDelegate respondsToSelector:_cmd]];
+#else
+  BOOL forwards = [self.previousDelegate respondsToSelector:_cmd];
+#endif
+  if (forwards) {
+    [self.previousDelegate userNotificationCenter:center
+                          willPresentNotification:notification
+                            withCompletionHandler:completionHandler];
+    return;
+  }
+  completionHandler(UNNotificationPresentationOptionNone);
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+    didReceiveNotificationResponse:(UNNotificationResponse *)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  NSDictionary *userInfo = response.notification.request.content.userInfo ?: @{};
+  // Same rule as the module (S2/S3): an OTP push tap is a hint, never forwarded.
+  if ([SinchPushOtpPolicy isOtpPayload:userInfo]) {
+    if ([response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]] &&
+        [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
+      SinchPushHandOffOtpTap(userInfo);
+    }
+    completionHandler();
+    return;
+  }
+#endif
+  if ([self.previousDelegate respondsToSelector:_cmd]) {
+    [self.previousDelegate userNotificationCenter:center
+                   didReceiveNotificationResponse:response
+                            withCompletionHandler:completionHandler];
+    return;
+  }
+  completionHandler();
+}
+
+@end
+
 // New Architecture: the class conforms to `NativeSinchPushSpec` here, next to the
 // `RCT_EXPORT_METHOD`s that implement it (see `getTurboModule:` at the end). A
 // category in another file cannot see them and warns about every missing method.
@@ -99,6 +208,11 @@ static void SinchPushFinishWake(NSString *wakeId, UIBackgroundFetchResult result
 @implementation SinchPush {
   BOOL _hasListeners;
   BOOL _invalidated;
+  /** OTP screen security is on: the observers below are registered. Main thread only. */
+  BOOL _otpScreenSecure;
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  SinchPushOtpMedia *_otpMedia;
+#endif
   /**
    * RN-019: the delegate this module replaced. `init` below takes over
    * `UNUserNotificationCenter.delegate` so foreground pushes are routed here,
@@ -114,6 +228,9 @@ RCT_EXPORT_MODULE()
   if ((self = [super init])) {
     _hasListeners = NO;
     _invalidated = NO;
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+    _otpMedia = [[SinchPushOtpMedia alloc] init];
+#endif
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self
                selector:@selector(handleTokenNotification:)
@@ -136,7 +253,12 @@ RCT_EXPORT_MODULE()
           [UNUserNotificationCenter currentNotificationCenter];
       // Keep whatever was there before; see _previousNotificationDelegate.
       if (notificationCenter.delegate != self) {
-        self->_previousNotificationDelegate = notificationCenter.delegate;
+        id<UNUserNotificationCenterDelegate> found = notificationCenter.delegate;
+        // S7: the early delegate drops out of the chain; its previous delegate is ours.
+        if ([found isKindOfClass:[SinchPushEarlyDelegate class]]) {
+          found = ((SinchPushEarlyDelegate *)found).previousDelegate;
+        }
+        self->_previousNotificationDelegate = found;
         notificationCenter.delegate = self;
       }
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
@@ -162,6 +284,7 @@ RCT_EXPORT_MODULE()
 - (void)invalidate {
   _invalidated = YES;
   SinchPushRunOnMain(^{
+    [self otpScreenSecurityOff];
     if (gWakeListener == self) {
       gWakeListener = nil;
     }
@@ -171,12 +294,14 @@ RCT_EXPORT_MODULE()
   // module that can no longer emit. `stop` is terminal until JS starts it again
   // (SB-53: no timer survives that could open a socket).
   [[SinchPushSocket sharedInstance] stop];
+  // S7: the next JS buffers taps until it says its OTP listener is ready.
+  [SinchPushLaunchOtpHint.shared jsGone];
 #endif
 }
 
 - (NSArray<NSString *> *)supportedEvents {
   return @[kEventTokenReceived, kEventPushReceived, kEventSocketMessage, kEventSocketState,
-           kEventReportQueued, kEventBackgroundWake];
+           kEventReportQueued, kEventBackgroundWake, kEventOtpHint, kEventOtpScreenCaptured];
 }
 
 - (void)startObserving {
@@ -544,6 +669,186 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
   }];
 }
 
+#pragma mark - OTP
+
+/**
+ * The request was answered (or expired): the delivered and the pending notifications whose payload
+ * `sinch.push.message_id` is the id are removed (D18). An unknown id resolves.
+ */
+RCT_EXPORT_METHOD(dismissOtpNotification:(NSString *)requestId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+  [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+    NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+    for (UNNotification *notification in delivered) {
+      [items addObject:@{@"identifier" : notification.request.identifier,
+                         @"userInfo" : notification.request.content.userInfo ?: @{}}];
+    }
+    NSArray<NSString *> *ids =
+        [SinchPushOtpPolicy identifiersToRemoveWithMessageId:requestId notifications:items];
+    if (ids.count > 0) {
+      [center removeDeliveredNotificationsWithIdentifiers:ids];
+    }
+    [center getPendingNotificationRequestsWithCompletionHandler:^(NSArray<UNNotificationRequest *> *pending) {
+      NSMutableArray<NSDictionary *> *pendingItems = [NSMutableArray array];
+      for (UNNotificationRequest *request in pending) {
+        [pendingItems addObject:@{@"identifier" : request.identifier,
+                                  @"userInfo" : request.content.userInfo ?: @{}}];
+      }
+      NSArray<NSString *> *pendingIds =
+          [SinchPushOtpPolicy identifiersToRemoveWithMessageId:requestId notifications:pendingItems];
+      if (pendingIds.count > 0) {
+        [center removePendingNotificationRequestsWithIdentifiers:pendingIds];
+      }
+      resolve(nil);
+    }];
+  }];
+#else
+  resolve(nil);
+#endif
+}
+
+/**
+ * S7: JS's OTP hint listener is ready (the explicit signal). Returns the OTP message id of a tap
+ * that came before it, once; else null. Completed on the main queue, after `init`'s main-queue block
+ * has made this module the socket facade's delegate, so a tap is never emitted before that.
+ */
+RCT_EXPORT_METHOD(consumeLaunchOtpHint:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [SinchPushLaunchOtpHint.shared consumeAfterMainQueueSetup:^(NSString *pending) {
+    resolve(pending ?: [NSNull null]);
+  }];
+#else
+  resolve([NSNull null]);
+#endif
+}
+
+/** The template blob JS keeps, or null. Opaque to native. */
+RCT_EXPORT_METHOD(getOtpTemplateCache:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  resolve([[SinchPushSocket sharedInstance] otpTemplateCache] ?: [NSNull null]);
+#else
+  resolve([NSNull null]);
+#endif
+}
+
+/** Stores the template blob; null clears it. */
+RCT_EXPORT_METHOD(setOtpTemplateCache:(NSString *_Nullable)json
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [[SinchPushSocket sharedInstance] setOtpTemplateCache:([json isKindOfClass:[NSString class]] ? json : nil)];
+#endif
+  resolve(nil);
+}
+
+RCT_EXPORT_METHOD(loadOtpMedia:(NSString *)url
+                  requestId:(NSString *)requestId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+{
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [_otpMedia load:url requestId:requestId completion:^(NSString *dataURI) {
+    resolve(dataURI ?: (id)kCFNull);
+  }];
+#else
+  resolve((id)kCFNull);
+#endif
+}
+
+RCT_EXPORT_METHOD(cancelOtpMedia:(NSString *)requestId)
+{
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [_otpMedia cancel:requestId];
+#endif
+}
+
+/**
+ * OTP screen security (CONTRACT D31). iOS has no hard block: while the screen is secured, an opaque
+ * view covers every window when the app resigns active (app-switcher snapshot), and a change of
+ * `UIScreen.isCaptured` (recording, mirroring) is sent to JS, which hides the digits. Resolves with
+ * the current `isCaptured`. `viewTag` is only used on Android.
+ */
+RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
+                  viewTag:(double)viewTag
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+  SinchPushRunOnMain(^{
+    if (secure) {
+      [self otpScreenSecurityOn];
+    } else {
+      [self otpScreenSecurityOff];
+    }
+    resolve(@(secure && [UIScreen mainScreen].isCaptured));
+  });
+}
+
+/** Main thread. Idempotent. */
+- (void)otpScreenSecurityOn {
+  if (_otpScreenSecure) return;
+  _otpScreenSecure = YES;
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  [center addObserver:self selector:@selector(otpAppWillResignActive:)
+                 name:UIApplicationWillResignActiveNotification object:nil];
+  [center addObserver:self selector:@selector(otpAppDidBecomeActive:)
+                 name:UIApplicationDidBecomeActiveNotification object:nil];
+  [center addObserver:self selector:@selector(otpScreenCapturedDidChange:)
+                 name:UIScreenCapturedDidChangeNotification object:nil];
+}
+
+/** Main thread. Idempotent. */
+- (void)otpScreenSecurityOff {
+  if (!_otpScreenSecure) return;
+  _otpScreenSecure = NO;
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  [center removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
+  [center removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
+  [center removeObserver:self name:UIScreenCapturedDidChangeNotification object:nil];
+  [self otpRemoveCovers];
+}
+
+- (NSArray<UIWindow *> *)otpAllWindows {
+  NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
+  for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+    if ([scene isKindOfClass:[UIWindowScene class]]) {
+      [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
+    }
+  }
+  return windows;
+}
+
+- (void)otpAppWillResignActive:(NSNotification *)note {
+  if (!_otpScreenSecure) return;
+  for (UIWindow *window in [self otpAllWindows]) {
+    if ([window viewWithTag:kOtpCoverTag]) continue;
+    UIView *cover = [[UIView alloc] initWithFrame:window.bounds];
+    cover.tag = kOtpCoverTag;
+    cover.backgroundColor = [UIColor systemBackgroundColor];
+    cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [window addSubview:cover];
+  }
+}
+
+- (void)otpAppDidBecomeActive:(NSNotification *)note {
+  [self otpRemoveCovers];
+}
+
+- (void)otpRemoveCovers {
+  for (UIWindow *window in [self otpAllWindows]) {
+    [[window viewWithTag:kOtpCoverTag] removeFromSuperview];
+  }
+}
+
+- (void)otpScreenCapturedDidChange:(NSNotification *)note {
+  if (!_hasListeners || !_otpScreenSecure) return;
+  [self sendEventWithName:kEventOtpScreenCaptured
+                     body:@{@"captured" : @([UIScreen mainScreen].isCaptured)}];
+}
+
 #pragma mark - APNs registration
 
 - (void)requestNotificationAuthorizationAndRegister {
@@ -600,6 +905,12 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
   [self sendEventWithName:kEventSocketState body:state];
 }
 
+/** An OTP hint (relay socket, push, tap). Not buffered: JS also fetches pending requests on start. */
+- (void)socketFacadeDidEmitOtpHint:(NSString *)messageId {
+  if (!_hasListeners) return;
+  [self sendEventWithName:kEventOtpHint body:@{@"messageId" : messageId}];
+}
+
 /**
  * SB-48 / OPEN-6: the relay closed with UNAUTHORIZED and the client has stopped.
  * Only a credential refresh revives it, and that is the identity layer's job,
@@ -620,10 +931,40 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+  // S3: a local notification never creates an OTP request; the trigger is checked before any payload
+  // field is read.
+  BOOL isPushTrigger = [notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
   NSDictionary *userInfo = notification.request.content.userInfo;
-  BOOL isSocketNotification = [userInfo[kSocketNotificationSource] isEqualToString:kSocketNotificationSourceValue];
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  // S2: an OTP payload (valid or rejected) goes only to the OTP intake. It never reaches the generic
+  // JS event or the previous delegate (a UNNotification cannot be redacted), and it presents nothing.
+  BOOL isOtp = [SinchPushOtpPolicy isOtpPayload:(userInfo ?: @{})];
+#else
+  BOOL isOtp = NO;
+#endif
+  BOOL isSocketNotification =
+      !isOtp && [userInfo[kSocketNotificationSource] isEqualToString:kSocketNotificationSourceValue];
 
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if (isOtp) {
+    if (isPushTrigger) {
+      [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:(userInfo ?: @{})];
+    }
+    // S6: only a message with the full P1 envelope is treated as OTP (banner suppressed, deduped,
+    // reported). An unverified kind=otp message is a hint at most: no dedupe, no report, and the
+    // banner is not suppressed. It still reaches neither the generic JS event nor the previous delegate.
+    if (![SinchPushOtpPolicy isVerifiedOtp:(userInfo ?: @{})]) {
+      completionHandler(SinchPushDefaultPresentationOptions());
+      return;
+    }
+    if (isPushTrigger) {
+      // Delivery reporting is unchanged: marks the id in the seen set and queues the DELIVERED report.
+      [[SinchPushSocket sharedInstance] shouldPresentPushWithUserInfo:(userInfo ?: @{})
+                                                    requestIdentifier:notification.request.identifier];
+    }
+    completionHandler(UNNotificationPresentationOptionNone);
+    return;
+  }
   // RN-045 / SB-64: the shared seen set. A copy of a message another channel
   // (socket, FCM-equivalent) already delivered presents nothing and emits no JS
   // event; an unseen Sinch push is marked and handled as before. Socket-originated
@@ -633,9 +974,9 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
   if (!isSocketNotification &&
       ![[SinchPushSocket sharedInstance] shouldPresentPushWithUserInfo:(userInfo ?: @{})
                                                      requestIdentifier:notification.request.identifier]) {
-    // The host's own delegate is still told (SB-64): it may do work of its own
-    // for the notification (analytics, badge). Whatever it answers, this copy
-    // presents nothing, and the system's handler is called exactly once.
+    // The host's own delegate is still told (SB-64): it may do work of its own for the
+    // notification (analytics, badge). Whatever it answers, this copy presents nothing, and the
+    // system's handler is called exactly once.
     SEL willPresentSelector = @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
     if ([_previousNotificationDelegate respondsToSelector:willPresentSelector]) {
       __block BOOL completed = NO;
@@ -663,17 +1004,8 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
     }
   }
 
-  UNNotificationPresentationOptions options;
-  if (@available(iOS 14.0, *)) {
-    // RN-031: a socket message still shows its banner in the foreground — the
-    // socket is a delivery channel, and the app being open does not mean the
-    // user is looking at the screen it would render.
-    options = UNNotificationPresentationOptionBanner |
-              UNNotificationPresentationOptionList |
-              UNNotificationPresentationOptionSound;
-  } else {
-    options = UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound;
-  }
+  // RN-031: a socket message still shows its banner in the foreground.
+  UNNotificationPresentationOptions options = SinchPushDefaultPresentationOptions();
 
   // Chain rather than replace: a host delegate that wanted this notification
   // handled its own way still gets to decide.
@@ -694,7 +1026,24 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
     didReceiveNotificationResponse:(UNNotificationResponse *)response
              withCompletionHandler:(void (^)(void))completionHandler {
+  // S3: only a real push can create an OTP request; checked before any payload field is read.
+  BOOL isPushTrigger =
+      [response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
   NSDictionary *userInfo = response.notification.request.content.userInfo;
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  // S2: an OTP notification is not forwarded to the previous delegate (it cannot be redacted) and
+  // is neither a socket default-action event: the SDK completes the response itself. A tap is a hint.
+  BOOL isOtp = [SinchPushOtpPolicy isOtpPayload:(userInfo ?: @{})];
+  if (isOtp) {
+    if (isPushTrigger &&
+        [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
+      // S7: emitted to JS's ready OTP listener, else kept for consumeLaunchOtpHint.
+      SinchPushHandOffOtpTap(userInfo ?: @{});
+    }
+    completionHandler();
+    return;
+  }
+#endif
   BOOL isSocketNotification =
       [userInfo[kSocketNotificationSource] isEqualToString:kSocketNotificationSourceValue];
 
@@ -745,6 +1094,15 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
 
 + (void)didReceiveRemoteNotification:(NSDictionary *)userInfo {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  // An OTP push that wakes the app (silent or content-available) is a hint for the live module (the
+  // facade's delegate). S2: such a payload goes only there: no generic JS or NSNotification event.
+  // A copy of the id is for JS to dedupe.
+  BOOL isOtp = [SinchPushOtpPolicy isOtpPayload:(userInfo ?: @{})];
+  if (isOtp) {
+    [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:(userInfo ?: @{})];
+    // S6: an unverified kind=otp message is a hint only: no dedupe mark, no delivery report.
+    if (![SinchPushOtpPolicy isVerifiedOtp:(userInfo ?: @{})]) { return; }
+  }
   // RN-045 / SB-64: mark the push's message id in the shared seen set so the
   // socket's copy is a duplicate, and drop the JS event for a copy of a message
   // another channel already delivered. An active app with an alert push is left
@@ -755,6 +1113,7 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
                                                                 appIsActive:appIsActive]) {
     return;
   }
+  if (isOtp) { return; }
 #endif
   NSDictionary *message = [self messageDictFromUserInfo:userInfo source:@"apns"];
   [[NSNotificationCenter defaultCenter] postNotificationName:kSinchPushMessageNotification
@@ -894,7 +1253,9 @@ RCT_EXPORT_METHOD(displayNotification:(NSString *)title
 + (NSDictionary *)messageDictFromUserInfo:(NSDictionary *)userInfo source:(NSString *)source {
   NSMutableDictionary *data = [NSMutableDictionary dictionary];
   for (id key in userInfo) {
-    if ([key isKindOfClass:[NSString class]] && ![key isEqualToString:@"aps"]) {
+    // S2: the OTP code never leaves through a generic event.
+    if ([key isKindOfClass:[NSString class]] && ![key isEqualToString:@"aps"] &&
+        ![key isEqualToString:@"sinch.push.otp.code"]) {
       id value = userInfo[key];
       data[key] = [NSString stringWithFormat:@"%@", value];
     }

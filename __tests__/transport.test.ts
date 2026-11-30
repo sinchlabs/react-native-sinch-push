@@ -315,3 +315,48 @@ describe('setAuthToken / getAuthToken', () => {
     expect(getAuthToken()).toBeNull();
   });
 });
+
+describe('S3: redirect option', () => {
+  const realFetch = (global as any).fetch;
+  afterEach(() => {
+    (global as any).fetch = realFetch;
+  });
+  const method = SdkService.method.subscribe;
+  const ok = (extra: object) => ({
+    status: 200,
+    headers: new Headers(),
+    async arrayBuffer() {
+      return new ArrayBuffer(0);
+    },
+    ...extra,
+  });
+
+  it('passes redirect: error to fetch and rejects a redirected response', async () => {
+    const inits: any[] = [];
+    (global as any).fetch = async (_u: string, init: any) => {
+      inits.push(init);
+      return ok({ redirected: true });
+    };
+    const t = buildTransport({ baseUrl: 'https://push.example.test', redirect: 'error' });
+    await expect(t.unary(method, undefined, undefined, undefined, {})).rejects.toMatchObject({
+      code: Code.PermissionDenied,
+      rawMessage: 'OTP call was redirected',
+    });
+    expect(inits[0].redirect).toBe('error');
+    (global as any).fetch = async () => ok({ url: 'https://evil.example.test/x' });
+    await expect(t.unary(method, undefined, undefined, undefined, {})).rejects.toMatchObject({
+      code: Code.PermissionDenied,
+    });
+  });
+
+  it('a transport without the option is unchanged', async () => {
+    const inits: any[] = [];
+    (global as any).fetch = async (_u: string, init: any) => {
+      inits.push(init);
+      return ok({ redirected: true });
+    };
+    const t = buildTransport({ baseUrl: 'https://push.example.test' });
+    await t.unary(method, undefined, undefined, undefined, {});
+    expect('redirect' in inits[0]).toBe(false);
+  });
+});

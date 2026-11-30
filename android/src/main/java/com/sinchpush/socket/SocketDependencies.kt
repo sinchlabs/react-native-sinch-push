@@ -178,6 +178,8 @@ internal class SocketDependencies(
      * to compute `Hello.background = !visible` (SB-57). Unused in-process.
      */
     val appVisible: AppVisibility = AppVisibility { false },
+    /** Hints JS that an OTP request exists; the default drops it. An OTP message never takes a generic path (S1). */
+    val otpHint: (messageId: String) -> Unit = {},
 ) {
     companion object {
         /**
@@ -290,10 +292,29 @@ internal class AndroidNotificationPresenter(context: Context) : NotificationPres
     override fun show(message: SinchPushSocketStore.SocketMessage, alert: Boolean): Boolean {
         // SB-65: tag = message_id, one constant id - the identity the FCM
         // rendering uses too, so a second copy replaces this one.
-        val identity = SinchNotificationIdentity.of(message.id)
+        val target = notificationTarget(message)
         return SinchPushSocketNotifications.show(
-            context, message.title, message.body, identity.id, alert, tag = identity.tag,
+            context, message.title, message.body, target.identity.id, alert, tag = target.identity.tag,
+            otpRequestId = target.otpRequestId,
         )
+    }
+
+    internal class Target(val identity: SinchNotificationIdentity, val otpRequestId: String?)
+
+    internal companion object {
+        /**
+         * N3: an OTP notification lives under the OTP request id (`sinch.push.message_id`, kept by
+         * `OtpHint.forNotification`), not the pooled relay id: answering cancels by the request id.
+         * Only new valid OTP messages reach the presenter, with the code already removed.
+         */
+        fun notificationTarget(message: SinchPushSocketStore.SocketMessage): Target {
+            val otpRequestId = if (com.sinchpush.OtpHint.isOtp(message.metadata)) {
+                message.metadata["sinch.push.message_id"]?.takeIf { it.isNotEmpty() } ?: message.id
+            } else {
+                null
+            }
+            return Target(SinchNotificationIdentity.of(otpRequestId ?: message.id), otpRequestId)
+        }
     }
 }
 
@@ -321,6 +342,7 @@ internal fun androidSocketDependencies(context: Context): SocketDependencies {
             RelaySwitchController.switch(appContext),
         ),
         appVisible = ActivityManagerAppVisibility(),
+        otpHint = com.sinchpush.SinchPushEmitter::onOtpHint,
     )
 }
 

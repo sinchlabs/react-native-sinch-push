@@ -61,6 +61,31 @@ class SinchPushModule(reactContext: ReactApplicationContext) :
     impl.displayNotification(title, body, data, promise)
 
   @ReactMethod
+  fun getOtpTemplateCache(promise: Promise) = impl.getOtpTemplateCache(promise)
+
+  @ReactMethod
+  fun setOtpTemplateCache(json: String?, promise: Promise) =
+    impl.setOtpTemplateCache(json, promise)
+
+  @ReactMethod
+  fun loadOtpMedia(url: String, requestId: String, promise: Promise) =
+    impl.loadOtpMedia(url, requestId, promise)
+
+  @ReactMethod
+  fun cancelOtpMedia(requestId: String) = impl.cancelOtpMedia(requestId)
+
+  @ReactMethod
+  fun dismissOtpNotification(requestId: String?, promise: Promise) =
+    impl.dismissOtpNotification(requestId, promise)
+
+  @ReactMethod
+  fun consumeLaunchOtpHint(promise: Promise) = impl.consumeLaunchOtpHint(promise)
+
+  @ReactMethod
+  fun setOtpScreenSecure(secure: Boolean, viewTag: Double, promise: Promise) =
+    impl.setOtpScreenSecure(secure, viewTag, promise)
+
+  @ReactMethod
   fun getReportOutbox(promise: Promise) = impl.getReportOutbox(promise)
 
   @ReactMethod

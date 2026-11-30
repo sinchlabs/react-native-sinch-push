@@ -13,6 +13,7 @@ object SinchPushEmitter {
   const val EVENT_SOCKET_STATE = "SinchPush:onSocketState"
   const val EVENT_DEVICE_INFO_CHANGED = "SinchPush:onDeviceInfoChanged"
   const val EVENT_REPORT_QUEUED = "SinchPush:onReportQueued"
+  const val EVENT_OTP_HINT = "SinchPush:onOtpHint"
 
   const val TOKEN_TYPE_FCM = "fcm"
 
@@ -62,6 +63,13 @@ object SinchPushEmitter {
     title?.let { payload.putString("title", title) }
     body?.let { payload.putString("body", body) }
     emit(EVENT_PUSH_RECEIVED, payload)
+  }
+
+  /** An OTP request exists on the server. Not buffered: JS also lists pending requests at start. */
+  internal fun onOtpHint(messageId: String) {
+    val payload: WritableMap = Arguments.createMap()
+    payload.putString("messageId", messageId)
+    emit(EVENT_OTP_HINT, payload)
   }
 
   fun onSocketMessage(message: WritableMap) {

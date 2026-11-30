@@ -76,10 +76,33 @@ internal class PushMessageHandler(
         tag: String?,
         notificationId: Int,
     ) -> Unit,
+    /** Tells JS an OTP request exists (`SinchPush:onOtpHint`). An OTP push is never emitted generically (S1). */
+    private val otpHint: (messageId: String) -> Unit = {},
+    /** Whether the app has visible UI: an OTP push then posts no notification. */
+    private val appVisible: () -> Boolean = { false },
 ) {
 
     /** [fcmMessageId] is `RemoteMessage.messageId`, used only for a message with no Sinch id. */
     fun handle(fcmMessageId: String?, data: Map<String, String>, title: String?, body: String?) {
+        if (OtpHint.isOtp(data)) {
+            // S1: an OTP push only hints JS. It is never emitted as a generic push event and
+            // its code never reaches a notification.
+            if (!OtpHint.isVerifiedOtp(data)) {
+                // S6: not the P1 envelope. At most a scoped list; no dedupe record, notification,
+                // generic emit or delivery report. No message id: dropped.
+                OtpHint.messageId(data)?.let(otpHint)
+                return
+            }
+            val decision = dedupe.decide(data)
+            if (decision is PushDecision.Drop) return
+            val messageId = OtpHint.messageId(data) ?: return
+            otpHint(messageId)
+            // Visible app: the JS screen is the UI, so no notification (D18).
+            if (appVisible()) return
+            val identity = SinchNotificationIdentity.of(messageId)
+            show(title, body, OtpHint.forNotification(data), identity.tag, identity.id)
+            return
+        }
         val decision = dedupe.decide(data)
         if (decision is PushDecision.Drop) return
         val tag = (decision as PushDecision.Render).tag

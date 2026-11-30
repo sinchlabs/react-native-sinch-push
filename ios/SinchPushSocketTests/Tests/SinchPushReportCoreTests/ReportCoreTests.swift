@@ -279,6 +279,37 @@ final class ExtensionReportHandlerTests: XCTestCase {
     XCTAssertTrue(uploader.uploads.isEmpty)
   }
 
+  func testOtpPushNeedsTheFullEnvelopeToBeQueued() {
+    let envelope: [AnyHashable: Any] = [
+      "owner": "sinch", "sinch.push.kind": "otp",
+      "sinch.push.message_id": "m1", "sinch.push.subscriber_id": "s1",
+    ]
+    var cases: [[AnyHashable: Any]] = []
+    for missing in ["owner", "sinch.push.message_id", "sinch.push.subscriber_id"] {
+      var bad = envelope
+      bad[missing] = nil
+      cases.append(bad)
+    }
+    var wrongOwner = envelope
+    wrongOwner["owner"] = "other"
+    cases.append(wrongOwner)
+    for info in cases {
+      let dir = makeDirectory()
+      signedIn(dir)
+      let uploader = FakeUploader()
+      XCTAssertFalse(ExtensionReportHandler.handle(userInfo: info, directory: dir, uploader: uploader, now: clock.callAsFunction))
+      XCTAssertTrue(uploader.uploads.isEmpty)
+      let markers = ReportMarkerStore(directory: dir, now: clock.callAsFunction)
+      XCTAssertTrue(markers.excludedKeys().isEmpty)
+      XCTAssertTrue(markers.retryEntries().isEmpty)
+    }
+    let dir = makeDirectory()
+    signedIn(dir)
+    let uploader = FakeUploader()
+    XCTAssertTrue(ExtensionReportHandler.handle(userInfo: envelope, directory: dir, uploader: uploader, now: clock.callAsFunction))
+    XCTAssertEqual(uploader.uploads.count, 1)
+  }
+
   func testQueuesAndUploadsAndMarksInFlight() {
     let dir = makeDirectory()
     signedIn(dir)

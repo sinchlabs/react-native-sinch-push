@@ -100,6 +100,7 @@ internal object SinchPushSocketNotifications {
         id: Int,
         alert: Boolean = true,
         tag: String? = null,
+        otpRequestId: String? = null,
     ): Boolean {
         if (!hasPostNotificationsPermission(context)) return false
 
@@ -113,9 +114,13 @@ internal object SinchPushSocketNotifications {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val contentIntent = launchIntent?.let {
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // OTP: the tap re-opens the host app with the request id (the tap hints
+            // JS). Own request code, because `id` is shared by every
+            // Sinch message and extras do not take part in PendingIntent identity.
+            if (otpRequestId != null) it.putExtra(com.sinchpush.OtpHint.EXTRA_REQUEST_ID, otpRequestId)
             PendingIntent.getActivity(
                 context,
-                id,
+                if (otpRequestId != null) otpRequestId.hashCode() else id,
                 it,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
