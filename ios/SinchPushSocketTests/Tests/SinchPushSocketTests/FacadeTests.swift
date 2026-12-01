@@ -117,6 +117,26 @@ final class FacadeTests: XCTestCase {
     XCTAssertEqual(facade.pendingMessages().count, 0)
   }
 
+  /// R3-7: the key store asks which `previous` key a stored entry still needs. It reads the persisted list in its stored
+  /// form, with no client built yet (the first answer of a background launch).
+  func test_theStoredPendingListIsReadFromTheStoreBeforeAnyClientExists() {
+    let sealed = SocketMessageEvent(
+      id: "m-1", sinchMessageId: "s-1", ackToken: "a", title: "New message", body: nil, imageUrl: nil,
+      metadata: ["sinch.push.enc": "ENVELOPE"], importance: 3, trigger: nil, enqueuedAt: 1, receivedAt: 2)
+    let facade = SinchPushSocketFacade(
+      store: FakeSocketStateStore(messages: [sealed]),
+      tokenStore: InMemoryAuthTokenStore(),
+      presenter: FakeNotificationPresenter(),
+      logger: SilentSocketLogger())
+
+    let stored = facade.storedPendingMessages()
+
+    XCTAssertEqual(stored.map(\.id), ["m-1"])
+    XCTAssertEqual(stored.first?.metadata["sinch.push.enc"], "ENVELOPE", "the sealed form, not an opened copy")
+    facade.clearPendingMessages()
+    XCTAssertTrue(facade.storedPendingMessages().isEmpty)
+  }
+
   // MARK: - SB-30 the host entry point
 
   func test_SB30_theFacadeRefusesAStatusOnlyTheSdkMayReport() {

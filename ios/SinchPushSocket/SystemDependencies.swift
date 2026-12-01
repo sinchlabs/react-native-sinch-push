@@ -105,9 +105,11 @@ final class UserDefaultsSocketStateStore: SocketStateStore {
   private let defaults: UserDefaults
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
+  private let pendingLock = NSLock()
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
+    _ = loadPendingMessages()
   }
 
   func loadSeenMessageIDs() -> [String] {
@@ -159,11 +161,29 @@ final class UserDefaultsSocketStateStore: SocketStateStore {
   }
 
   func loadPendingMessages() -> [SocketMessageEvent] {
-    load([SocketMessageEvent].self, Key.messages) ?? []
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    guard let messages = load([SocketMessageEvent].self, Key.messages) else {
+      defaults.removeObject(forKey: Key.messages)
+      return []
+    }
+    let cleaned = messages.map(Self.withoutFetchToken)
+    if messages.contains(where: { $0.metadata["sinch.push.fetch"] != nil }) {
+      save(cleaned, Key.messages)
+    }
+    return cleaned
   }
 
   func savePendingMessages(_ messages: [SocketMessageEvent]) {
-    save(messages, Key.messages)
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    save(messages.map(Self.withoutFetchToken), Key.messages)
+  }
+
+  private static func withoutFetchToken(_ message: SocketMessageEvent) -> SocketMessageEvent {
+    var cleaned = message
+    cleaned.metadata.removeValue(forKey: "sinch.push.fetch")
+    return cleaned
   }
 
   func loadConfiguration() -> PersistedSocketConfiguration? {
@@ -289,7 +309,10 @@ final class InMemoryAuthTokenStore: AuthTokenStore {
 final class NoopNotificationPresenter: NotificationPresenting {
   var handlerRegistered: Bool = false
 
-  func post(_ message: SocketMessageEvent, alerting: Bool, completion: @escaping (Bool) -> Void) {
+  func post(
+    _ message: SocketMessageEvent, alerting: Bool, replacing: DeliveredNotification?, swept: Bool,
+    completion: @escaping (Bool) -> Void
+  ) {
     completion(false)
   }
 }
@@ -297,7 +320,9 @@ final class NoopNotificationPresenter: NotificationPresenting {
 /// Finds nothing delivered. The core's default, and what a platform without a
 /// notification centre gets: the socket then always posts (SB-65).
 final class NoDeliveredNotifications: DeliveredNotificationLookup {
-  func isDelivered(identifier: String, completion: @escaping (Bool) -> Void) {
-    completion(false)
+  func deliveredNotification(
+    forMessageId messageId: String, completion: @escaping (DeliveredNotification?) -> Void
+  ) {
+    completion(nil)
   }
 }

@@ -121,7 +121,7 @@ describe('DefaultPushRepository', () => {
     });
   });
 
-  it('unsubscribe calls Unsubscribe and swallows transport errors', async () => {
+  it('unsubscribe calls Unsubscribe and rejects with the transport error', async () => {
     const seen: Array<{ method: string }> = [];
     const transport = fakeTransport((method) => {
       seen.push({ method });
@@ -129,8 +129,8 @@ describe('DefaultPushRepository', () => {
     });
     const repo = new DefaultPushRepository(transport);
 
-    // Must NOT throw — mirrors Swift's "log + return" semantics
-    await expect(repo.unsubscribe('APNS-token-hex', 'jwt-1', CONFIG_ID)).resolves.toBeUndefined();
+    // removeIdentity keeps a failed logout for a retry, so the failure must reach it.
+    await expect(repo.unsubscribe('APNS-token-hex', 'jwt-1', CONFIG_ID)).rejects.toThrow('boom');
     expect(seen).toHaveLength(1);
     expect(seen[0]?.method).toBe('Unsubscribe');
   });
@@ -201,6 +201,34 @@ describe('DefaultPushRepository', () => {
         }),
       );
       expect(call?.request.events.map((e: any) => e.eventType)).toEqual([300, 300]);
+    });
+
+    it('reports a sealed push the device could not open as type 700, and an entry without a type as DELIVERED', async () => {
+      const seen: any[] = [];
+      const repo = new DefaultPushRepository(
+        fakeTransport((_method, request) => {
+          seen.push(request);
+          return undefined;
+        }),
+      );
+      await repo.reportEvents(
+        [
+          { messageId: 'm1', subscriberId: 's1' },
+          { messageId: 'm1', subscriberId: 's1', eventType: 700 },
+          { messageId: 'm2', subscriberId: 's2', eventType: 300 },
+          { messageId: 'm3', subscriberId: 's3', eventType: 999 },
+        ],
+        'jwt-1',
+      );
+
+      expect(seen[0].events.map((e: any) => [e.messageId, e.eventType])).toEqual([
+        ['m1', PushEventType.DELIVERED],
+        ['m1', PushEventType.E2EE_DECRYPT_FAILED],
+        ['m2', PushEventType.DELIVERED],
+        ['m3', PushEventType.DELIVERED],
+      ]);
+      expect(PushEventType.E2EE_DECRYPT_FAILED).toBe(700);
+      expect(PushEventType.E2EE_SKIPPED_NO_KEY).toBe(701);
     });
 
     it('sends the JWT as the authorization header', async () => {

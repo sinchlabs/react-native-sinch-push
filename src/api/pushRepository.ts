@@ -25,6 +25,17 @@ export type OtpRespondOutcome = 'accepted' | 'already_answered' | 'expired' | 'u
 
 const OTP_CODE_RE = /^[0-9]{4,10}$/;
 
+/**
+ * The event type of a queued report. Native queues 300 (DELIVERED, also what an entry without a
+ * type means) and 700 (a sealed push the device could not open); anything else is not ours to send
+ * and reads as DELIVERED, never as an unknown number on the wire.
+ */
+function reportedEventType(eventType: number | undefined): PushEventType {
+  return eventType === PushEventType.E2EE_DECRYPT_FAILED
+    ? PushEventType.E2EE_DECRYPT_FAILED
+    : PushEventType.DELIVERED;
+}
+
 export interface PushRepository {
   sendDeviceToken(
     token: string,
@@ -34,9 +45,12 @@ export interface PushRepository {
   ): Promise<void>;
   unsubscribe(currentDeviceToken: string, accessToken: string, configID: string): Promise<void>;
   getPublicKey(configID: string, accessToken: string): Promise<string>;
-  /** Reports each message DELIVERED; rejects with the transport's error, unhandled. */
+  /**
+   * Reports each message with its event type (DELIVERED when none; `E2EE_DECRYPT_FAILED` for a
+   * sealed push the device could not open); rejects with the transport's error, unhandled.
+   */
   reportEvents(
-    events: ReadonlyArray<{ messageId: string; subscriberId: string }>,
+    events: ReadonlyArray<{ messageId: string; subscriberId: string; eventType?: number }>,
     accessToken: string,
   ): Promise<void>;
   /**
@@ -82,9 +96,10 @@ export class DefaultPushRepository implements PushRepository {
         accessToken ? { headers: { authorization: accessToken } } : undefined,
       );
     } catch (e) {
-      // mirrors Swift "log + return" semantics (PushRepository.swift:82-84)
       // eslint-disable-next-line no-console
       console.warn('[sinch] unsubscribe error', e);
+      // The caller keeps the logout for a retry: a swallowed failure left the server subscriber.
+      throw e;
     }
   }
 
@@ -98,16 +113,16 @@ export class DefaultPushRepository implements PushRepository {
   }
 
   async reportEvents(
-    events: ReadonlyArray<{ messageId: string; subscriberId: string }>,
+    events: ReadonlyArray<{ messageId: string; subscriberId: string; eventType?: number }>,
     accessToken: string,
   ): Promise<void> {
     const client = createClient(SdkService, this.transport);
     await client.reportEvents(
       create(ReportEventsRequestSchema, {
-        events: events.map(({ messageId, subscriberId }) => ({
+        events: events.map(({ messageId, subscriberId, eventType }) => ({
           messageId,
           subscriberId,
-          eventType: PushEventType.DELIVERED,
+          eventType: reportedEventType(eventType),
         })),
       }),
       accessToken ? { headers: { authorization: accessToken } } : undefined,

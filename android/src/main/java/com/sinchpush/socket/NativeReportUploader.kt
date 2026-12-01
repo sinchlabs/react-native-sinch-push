@@ -134,7 +134,7 @@ internal class NativeReportUploader(
         }
         val pending = claimed.filter { it.enqueuedAtMs >= cutoff }
 
-        val sent = HashSet<Pair<String, String>>()
+        val sent = HashSet<ReportKey>()
         try {
             for (batch in pending.chunked(ReportWire.BATCH_SIZE)) {
                 val remainingMs = deadline - clock.nowMs()
@@ -165,7 +165,7 @@ internal class NativeReportUploader(
         } finally {
             outbox.release(ReportFlusher.NATIVE, pending.map(::keyOf).filterNot { it in sent })
         }
-        if (sent.isNotEmpty()) Log.i(TAG, "reported ${sent.size} DELIVERED natively")
+        if (sent.isNotEmpty()) Log.i(TAG, "reported ${sent.size} event(s) natively")
         return Result(removed, pending.size - sent.size)
     }
 
@@ -174,7 +174,7 @@ internal class NativeReportUploader(
         return expiresAt - EXPIRY_LEEWAY_MS > clock.nowMs()
     }
 
-    private fun keyOf(entry: ReportOutboxEntry) = entry.messageId to entry.subscriberId
+    private fun keyOf(entry: ReportOutboxEntry): ReportKey = entry.key
 
     companion object {
         private const val TAG = "SinchPushReportUpload"

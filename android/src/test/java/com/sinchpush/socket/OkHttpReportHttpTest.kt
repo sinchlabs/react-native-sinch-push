@@ -1,5 +1,6 @@
 package com.sinchpush.socket
 
+import com.sinchpush.e2ee.E2eeFetchWire
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -188,6 +189,21 @@ class OkHttpReportHttpTest {
 
         assertEquals(302, response?.status)
         assertEquals(ReportOutcome.RETRY, ReportWire.outcome(302, response?.contentType, null, null))
+    }
+
+    @Test
+    fun `a redirect preserving the sealed fetch POST is not followed`() {
+        val redirect = "http://127.0.0.1:1/"
+        serve { socket, _ ->
+            socket.getOutputStream().write(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: $redirect\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".toByteArray(),
+            )
+        }
+
+        val response = OkHttpReportHttp.post(
+            url, E2eeFetchWire.headers(), E2eeFetchWire.requestBody("test-token"), 5_000,
+        )
+        assertEquals(307, response?.status)
     }
 
     @Test

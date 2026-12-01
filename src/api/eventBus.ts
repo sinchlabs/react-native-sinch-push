@@ -16,6 +16,7 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import type { Spec } from '../NativeSinchPush';
 import type { DeviceToken, SinchPushMessage, Subscription } from '../types';
+import { stripSealedKeys } from './e2eeGuard';
 
 const LINKING_ERROR =
   `The package 'react-native-sinch-push' doesn't seem to be linked. Make sure: \n\n` +
@@ -79,14 +80,112 @@ const defaultTokenType = (): DeviceToken['type'] =>
 function normalizeMessage(message: any): SinchPushMessage {
   return {
     ...message,
-    data: message.data ?? {},
+    // S8: native strips the sealed-push keys; this drops any that slipped through.
+    data: stripSealedKeys(message.data ?? {}),
     source: message.source ?? defaultTokenType(),
   };
 }
 
-export function subscribeToPush(handler: (m: SinchPushMessage) => void): Subscription {
-  const sub = emitter.addListener(EVENT_PUSH_RECEIVED, (m: any) => handler(normalizeMessage(m)));
-  return { remove: () => sub.remove() };
+// H19 (tapped messages): one standing native listener for `SinchPush:onPushReceived`, installed with the first
+// subscriber and kept for the JS lifetime. Native tells JS to stop only when the module has no listener of any event at
+// all (`stopObserving`), which the SDK's own listeners never allow, so a host that unmounts its push handler would
+// otherwise lose a tap that arrives later. Here a message with `tapped: true` that arrives while no push handler is
+// subscribed is held and handed, oldest first, to the next push handler; once handed it is gone.
+// Native keeps its own buffer for "before JS exists" (a cold-start tap, until the first listener below is added).
+
+/** Held taps, oldest dropped first. A user taps a handful of notifications while no handler is mounted. */
+export const HELD_TAPS_CAPACITY = 20;
+
+type PushSubscriber = {
+  handler: (m: SinchPushMessage) => void;
+  /** `false` for a handler that filters taps out (the in-app message handler): it neither counts nor takes held taps. */
+  takesTaps: boolean;
+};
+
+const pushSubscribers = new Set<PushSubscriber>();
+const heldTaps: SinchPushMessage[] = [];
+let heldTapScope = 0;
+let heldTapPauses = 0;
+let tapDiscards = 0;
+let drainingHeldTaps = false;
+let pushHub: { remove: () => void } | null = null;
+
+function onNativePush(raw: any): void {
+  const message = normalizeMessage(raw);
+  if (message.tapped === true) {
+    if (tapDiscards > 0) return;
+    const canDeliver = heldTapPauses === 0 && [...pushSubscribers].some((s) => s.takesTaps);
+    if (!canDeliver || drainingHeldTaps) {
+      heldTaps.push(message);
+      if (heldTaps.length > HELD_TAPS_CAPACITY) heldTaps.shift();
+      if (heldTapPauses > 0 || drainingHeldTaps) return;
+    }
+  }
+  for (const s of [...pushSubscribers]) s.handler(message);
+}
+
+/**
+ * `takesTaps: false` is for a handler that does not act on a tap (`onInAppMessageHandler`): taps held for "the next push
+ * handler" are not given to it, and it does not stop them being held.
+ */
+export function subscribeToPush(
+  handler: (m: SinchPushMessage) => void,
+  options?: { takesTaps?: boolean },
+): Subscription {
+  pushHub ??= emitter.addListener(EVENT_PUSH_RECEIVED, onNativePush);
+  const entry: PushSubscriber = { handler, takesTaps: options?.takesTaps !== false };
+  pushSubscribers.add(entry);
+  drainHeldTaps(entry);
+  return { remove: () => void pushSubscribers.delete(entry) };
+}
+
+function drainHeldTaps(entry: PushSubscriber): void {
+  if (!entry.takesTaps || heldTapPauses > 0 || tapDiscards > 0 || drainingHeldTaps) return;
+  const scope = heldTapScope;
+  drainingHeldTaps = true;
+  try {
+    // Remove only the tap being delivered. A reentrant identity check can pause
+    // here and resume with the rest of the queue if the owner stays the same.
+    let subscriber: PushSubscriber | undefined = entry;
+    while (scope === heldTapScope && heldTapPauses === 0 && heldTaps.length > 0) {
+      if (!pushSubscribers.has(subscriber)) {
+        subscriber = [...pushSubscribers].find((s) => s.takesTaps);
+        if (!subscriber) break;
+      }
+      const message = heldTaps.shift()!;
+      try {
+        subscriber.handler(message);
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('[sinch] push handler threw for a held tap', e);
+      }
+    }
+  } finally {
+    drainingHeldTaps = false;
+  }
+}
+
+/** Delay replay until the identity operation has checked which owner is active. */
+export function pauseHeldTaps(): () => void {
+  heldTapPauses++;
+  return () => {
+    if (--heldTapPauses !== 0 || heldTaps.length === 0) return;
+    const subscriber = [...pushSubscribers].find((s) => s.takesTaps);
+    if (subscriber) drainHeldTaps(subscriber);
+  };
+}
+
+/** Credential scope or owner changed. The previous user's decrypted content is no longer deliverable. */
+function dropHeldTaps(): void {
+  heldTapScope++;
+  heldTaps.splice(0);
+}
+
+/** Discard taps received while different owners or configurations can still be active natively. */
+export function discardTaps(): () => void {
+  dropHeldTaps();
+  tapDiscards++;
+  return () => { tapDiscards--; };
 }
 
 export function subscribeToToken(handler: (t: DeviceToken) => void): Subscription {

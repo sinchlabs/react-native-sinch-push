@@ -26,22 +26,27 @@ import type {
 export function onInAppMessageHandler(
   handler: InAppMessageHandler
 ): Subscription {
-  return subscribeToPush((message: SinchPushMessage) => {
-    const payload = message.data?.protobufPayload;
-    if (!payload) {
-      return;
-    }
-    try {
-      const decoded = fromBinary(AppMessageSchema, uint8FromBase64(payload));
-      const out = convert(decoded);
-      if (out) {
-        handler(out);
+  // `takesTaps: false`: this handler does not act on a tap, so it neither takes the taps held for the next push handler
+  // nor counts as that handler (a tap while only this one is subscribed is still held).
+  return subscribeToPush(
+    (message: SinchPushMessage) => {
+      const payload = message.data?.protobufPayload;
+      if (!payload) {
+        return;
       }
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[sinch] in-app-message decode failed', e);
-    }
-  });
+      try {
+        const decoded = fromBinary(AppMessageSchema, uint8FromBase64(payload));
+        const out = convert(decoded);
+        if (out) {
+          handler(out);
+        }
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('[sinch] in-app-message decode failed', e);
+      }
+    },
+    { takesTaps: false },
+  );
 }
 
 function uint8FromBase64(b64: string): Uint8Array {

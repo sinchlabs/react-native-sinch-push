@@ -29,6 +29,10 @@ class NativeReportUploaderTest {
 
     private fun keys(vararg pairs: Pair<String, String>) = pairs.toList()
 
+    /** The outbox names a report by message id, subscriber id and event type (300 = DELIVERED). */
+    private fun refs(vararg pairs: Pair<String, String>): List<ReportKey> =
+        pairs.map { Triple(it.first, it.second, 300) }
+
     private fun queue(vararg ids: String) = ids.forEach { outbox.enqueue(it, "s-1") }
 
     private class FakeHttp : ReportHttp {
@@ -403,7 +407,7 @@ class NativeReportUploaderTest {
         uploader().flush()
         outbox.enqueue("m3", "s-1")
 
-        outbox.remove(keys("m1" to "s-1", "m2" to "s-1"))
+        outbox.remove(refs("m1" to "s-1", "m2" to "s-1"))
 
         assertEquals(listOf("m3"), outbox.snapshot().map { it.messageId })
     }
@@ -413,7 +417,7 @@ class NativeReportUploaderTest {
     @Test
     fun `SB67_aKeyReportedEarlierInTheProcessIsNotQueuedAgain`() {
         assertTrue(outbox.enqueue("m1", "s-1") != null)
-        outbox.remove(keys("m1" to "s-1"))
+        outbox.remove(refs("m1" to "s-1"))
 
         assertNull("handleIntent then onMessageReceived must not report twice", outbox.enqueue("m1", "s-1"))
         assertTrue(outbox.snapshot().isEmpty())

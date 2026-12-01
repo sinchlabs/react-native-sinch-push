@@ -35,3 +35,24 @@
 #
 # The generated classes are reachable anyway: FrameCodec's tag table names every
 # adapter it uses, so R8 cannot shrink them away from the code that reads them.
+
+# E2EE opener (com.sinchpush.e2ee): stock Tink HPKE (tink-android).
+#
+# Verified in spike R0 with R8 (full mode, obfuscation on, only E2eeHpke kept as a root): the
+# shrunk and obfuscated closure still opens the vector envelopes. The only reflection Tink needs
+# is its shaded protobuf-lite reading the fields of the keyset messages; tink-android ships the
+# same rule in META-INF/proguard/protobuf.pro (AGP applies it for apps), repeated here so a host
+# that repackages the jar or uses another shrinker keeps it.
+#
+# No -dontwarn lines (N8): tink-android's POM declares error_prone_annotations and jsr305 as
+# ordinary (compile-scope) dependencies, so the annotation classes are on the host's classpath
+# and R8 reports nothing missing. (Checked with R8 run directly on tink-android 1.18.0 plus the
+# E2eeHpke entry point; AGP does not minify a library's own androidTest, so there is no
+# instrumented minified run in this repo.)
+-keepclassmembers class * extends com.google.crypto.tink.shaded.protobuf.GeneratedMessageLite {
+  <fields>;
+}
+
+# Tink 1.24+ (a host may resolve it over the pinned version) references the platform's android.crypto.hpke classes
+# from its X-Wing path, which this library never uses; without this an R8 build fails with a missing class.
+-dontwarn android.crypto.hpke.**

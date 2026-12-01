@@ -24,7 +24,16 @@ const BACKGROUND_SERVICES: Record<BackgroundServiceName, BackgroundServiceState>
   RELAY_DISABLED: BackgroundServiceState.RELAY_DISABLED,
 };
 
-/** The optional `SubscribeRequest` fields 5-10, in generated (camelCase) form. */
+/** `DeviceEncryptionKey` (E15): the public half only. An empty `publicKey` is the withdraw. */
+export interface SubscribeEncryptionKey {
+  /** 32 bytes, X25519; empty = withdraw. */
+  publicKey: Uint8Array;
+  /** `base64url(SHA-256(publicKey)[0:8])`; empty for a withdraw. */
+  keyId: string;
+  createdAtUnixSeconds: bigint;
+}
+
+/** The optional `SubscribeRequest` fields 5-10 and 12, in generated (camelCase) form. */
 export interface SubscribeDeviceInfo {
   installationId?: string;
   platform?: ResourcesPlatform;
@@ -32,6 +41,8 @@ export interface SubscribeDeviceInfo {
   sdkVersion?: string;
   bundleId?: string;
   backgroundService?: BackgroundServiceState;
+  /** Absent: the server changes nothing. Present with an empty `publicKey`: WITHDRAW. */
+  encryptionKey?: SubscribeEncryptionKey;
 }
 
 /**
@@ -74,11 +85,17 @@ export function isDeviceInfo(value: unknown): value is DeviceInfo {
  * out - it cannot change for an install. `info` is `null` for a Subscribe made
  * without device info, so that the first start on which native does answer
  * counts as a change.
+ *
+ * `e2eeKey` is the id of the key the Subscribe registers, or `'withdraw'` for a withdraw; with no key
+ * it is left out of the string altogether (so the fingerprint of an install that registers no key
+ * is byte for byte what it was before E2EE, and an upgrade costs no extra Subscribe). A rotation
+ * (new id) or a withdrawal therefore triggers one more Subscribe, and nothing else about the key does.
  */
 export function subscribeFingerprint(
   token: string,
   configID: string,
   info: DeviceInfo | null,
+  e2eeKey?: string,
 ): string {
   return JSON.stringify({
     token,
@@ -88,5 +105,6 @@ export function subscribeFingerprint(
     osVersion: info?.osVersion ?? null,
     bundleId: info?.bundleId ?? null,
     backgroundService: info?.backgroundService ?? null,
+    ...(e2eeKey ? { e2eeKey } : {}),
   });
 }

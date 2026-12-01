@@ -21,7 +21,11 @@ public final class SinchPushReports: NSObject {
 
   /// `configureSharedReports(appGroup)`.
   @objc public static func configure(appGroup: String?) {
-    center.configure(appGroup: appGroup)
+    _ = applyGroupConfiguration(appGroup)
+  }
+
+  @objc public static func applyGroupConfiguration(_ appGroup: String?) -> Bool {
+    SinchPushE2ee.app.configureReportGroup(appGroup, center: center)
   }
 
   /// `setSharedReportSession(record)`: `nil` clears it.
@@ -81,7 +85,11 @@ public final class SinchPushReports: NSObject {
         let subscriberId = item["subscriberId"] as? String, !subscriberId.isEmpty
       else { return nil }
       let enqueued = (item["enqueuedAt"] as? NSNumber)?.int64Value ?? currentTimeMs()
-      return ReportEntry(messageId: messageId, subscriberId: subscriberId, enqueuedAtMs: enqueued)
+      // No type (an entry from before E2EE) is a DELIVERED; an unknown number reads as one too.
+      let type = (item["eventType"] as? NSNumber)?.uint64Value ?? ReportWire.deliveredEventType
+      return ReportEntry(
+        messageId: messageId, subscriberId: subscriberId, enqueuedAtMs: enqueued,
+        eventType: ReportWire.isReportableEventType(type) ? type : ReportWire.deliveredEventType)
     }
   }
 
@@ -90,6 +98,7 @@ public final class SinchPushReports: NSObject {
       "messageId": entry.messageId,
       "subscriberId": entry.subscriberId,
       "enqueuedAt": NSNumber(value: entry.enqueuedAtMs),
+      "eventType": NSNumber(value: entry.eventType),
     ]
   }
 }

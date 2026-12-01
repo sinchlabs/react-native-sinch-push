@@ -6,7 +6,7 @@ import type {
 } from './authRepository';
 import { decodeJwtClaims } from './jwtClaims';
 import { setAuthToken } from './transport';
-import type { TokenStorage } from './tokenStorage';
+import type { StoredAuthorization, TokenStorage } from './tokenStorage';
 
 export interface AuthDataSource {
   generateToken(config: AppConfig, identity: SinchIdentity): Promise<AuthModel>;
@@ -22,13 +22,17 @@ export class DefaultAuthDataSource implements AuthDataSource {
     private readonly repo: AuthRepository,
     private readonly storage: TokenStorage,
     private readonly onTokenChanged: (token: string | null) => void = setAuthToken,
+    private readonly isCurrent: () => boolean = () => true,
+    private readonly scope?: { credentialKey: string; waitForPreviousMint(): Promise<void> | undefined },
   ) {}
 
   async generateToken(
     config: AppConfig,
     identity: SinchIdentity,
   ): Promise<AuthModel> {
-    const cached = await this.storage.read();
+    const previous = await this.storage.read();
+    const cached = this.forCurrentScope(previous);
+    this.requireCurrent();
     if (
       cached &&
       cached.clientID === config.clientID &&
@@ -53,29 +57,57 @@ export class DefaultAuthDataSource implements AuthDataSource {
       );
     } else {
       const secret = await hmacSha512Hex(identity.userId, identity.appSecret);
+      this.requireCurrent();
       token = await this.repo.createSignedToken(config, identity.userId, secret);
     }
 
-    await this.storage.save(token);
+    this.requireCurrent();
+    await this.storage.save(token, this.scope?.credentialKey);
+    if (!this.isCurrent()) {
+      // The serialized identity operation may have been superseded during the write.
+      // Preserve the prior record's provenance when restoring it.
+      if (previous) await this.storage.save(previous);
+      else await this.storage.delete();
+      this.requireCurrent();
+    }
     this.onTokenChanged(token.accessToken);
     return token;
   }
 
+  private requireCurrent(): void {
+    if (!this.isCurrent()) throw new Error('SDK configuration changed while setting identity');
+  }
+
+  private forCurrentScope(auth: StoredAuthorization | null): AuthModel | null {
+    // Older SDKs saved credentials without a scope. Newly written credentials carry their
+    // endpoints in the same Keychain record, so a failed rollback cannot transfer them.
+    return this.scope && auth?.credentialScope !== undefined && auth.credentialScope !== this.scope.credentialKey
+      ? null
+      : auth;
+  }
+
   async currentAccessToken(): Promise<string | null> {
-    const m = await this.storage.read();
-    return m?.accessToken ?? null;
+    if (!this.isCurrent()) return null;
+    const auth = await this.readAuthorization();
+    return this.isCurrent() ? (auth?.accessToken ?? null) : null;
   }
 
   async currentAuthorization(): Promise<AuthModel | null> {
-    return this.storage.read();
+    return this.readAuthorization();
+  }
+
+  private async readAuthorization(): Promise<AuthModel | null> {
+    const previousMint = this.scope?.waitForPreviousMint();
+    if (previousMint) await previousMint;
+    return this.forCurrentScope(await this.storage.read());
   }
 
   async isLoggedIn(): Promise<boolean> {
-    return (await this.storage.read()) !== null;
+    return (await this.currentAuthorization()) !== null;
   }
 
   async identityHashValue(): Promise<string | null> {
-    const m = await this.storage.read();
+    const m = await this.currentAuthorization();
     if (!m) return null;
     // A stored token is plain JSON, so the model's `identityHash` getter is gone.
     return m.identityHash ?? (m.sinchIdentity ? identityHashOf(m.sinchIdentity) : null);

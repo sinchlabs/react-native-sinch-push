@@ -28,19 +28,6 @@ import Foundation
 #if os(iOS)
 import UserNotifications
 
-/// The category id for socket notifications. `SinchPush.mm` and the Swift
-/// presenter must agree on it, and it is part of the notification's
-/// `userInfo`, so a dismiss action can be traced back to a pooled message.
-let kSinchPushSocketNotificationCategory = "sinchpush.socket"
-
-/// The `userInfo` keys a socket notification carries (RN-019).
-enum SocketNotificationUserInfoKey {
-  static let messageId = "messageId"
-  static let sinchMessageId = "sinchMessageId"
-  static let source = "source"
-  static let socketSource = "socket"
-}
-
 /// Posts socket notifications and turns dismissal into DISMISSED.
 final class SocketNotificationPresenter: NSObject, NotificationPresenting {
   var handlerRegistered: Bool = false
@@ -62,50 +49,48 @@ final class SocketNotificationPresenter: NSObject, NotificationPresenting {
   // MARK: - Posting
 
   func post(
-    _ message: SocketMessageEvent, alerting: Bool, completion: @escaping (Bool) -> Void
+    _ message: SocketMessageEvent, alerting: Bool, replacing: DeliveredNotification?, swept: Bool,
+    completion: @escaping (Bool) -> Void
   ) {
     registerCategory()
-
-    let content = UNMutableNotificationContent()
-    // SB-36: an absent title is not an empty title. iOS renders the app name in
-    // that case, which is what the Android background service does with the same
-    // message, so the two transports agree.
-    if let title = message.title { content.title = title }
-    if let body = message.body { content.body = body }
-    // SB-63: the pure mapping (thread, sound, passive) lives in
-    // `SocketNotificationStyle`; this only applies it.
-    let style = SocketNotificationStyle(alerting: alerting, trigger: message.trigger)
-    content.threadIdentifier = style.threadIdentifier
-    if style.playsSound {
-      content.sound = .default
-    } else {
-      content.sound = nil
-    }
-    if style.passive, #available(iOS 15.0, *) {
-      // `.passive` where the system has it, so it does not light the screen.
-      content.interruptionLevel = .passive
-    }
-    // The category is what gives the notification a dismiss action at all.
-    content.categoryIdentifier = kSinchPushSocketNotificationCategory
-    var userInfo: [String: Any] = message.metadata
-    userInfo[SocketNotificationUserInfoKey.messageId] = message.id
-    userInfo[SocketNotificationUserInfoKey.sinchMessageId] = message.sinchMessageId
-    userInfo[SocketNotificationUserInfoKey.source] = SocketNotificationUserInfoKey.socketSource
-    content.userInfo = userInfo
-
-    // SB-65: the identifier *is* the message id — the same string sinch-push
-    // sets as `apns-collapse-id` — so an APNs copy and this local copy replace
-    // each other in the notification centre instead of stacking. That the
-    // notification is the socket's is `userInfo["source"]`, never a prefix of
-    // the identifier.
-    let request = UNNotificationRequest(
-      identifier: socketNotificationIdentifier(messageId: message.id),
-      content: content, trigger: nil)
+    let request = SocketNotificationPresenter.makeRequest(
+      for: message, alerting: alerting, replacing: replacing, swept: swept)
     center.add(request) { error in
+      let info = request.content.userInfo as NSDictionary
+      if error == nil, SinchPushE2ee.isRetiredDelivery(info, isRemote: false) {
+        if let generation = info[SocketMessageEvent.deliveryGenerationKey] as? String {
+          SinchPushE2ee.removeRetiredNotifications([generation])
+        }
+        completion(false)
+        return
+      }
       // Only an accepted request counts as shown: DISPLAYED claims the user saw
       // something (SB-30), and a refused request shows nothing.
       completion(error == nil)
     }
+  }
+
+  /// The request of ``post(_:alerting:replacing:completion:)``: ``SocketNotificationSpec`` applied to a
+  /// `UNMutableNotificationContent`. Exposed so the request an APNs replacement posts can be inspected.
+  static func makeRequest(
+    for message: SocketMessageEvent, alerting: Bool, replacing: DeliveredNotification?, swept: Bool = false
+  ) -> UNNotificationRequest {
+    let spec = SocketNotificationSpec(for: message, alerting: alerting, replacing: replacing, swept: swept)
+    let content = UNMutableNotificationContent()
+    // SB-36: an absent title is not an empty title. iOS renders the app name in
+    // that case, which is what the Android background service does with the same
+    // message, so the two transports agree.
+    if let title = spec.title { content.title = title }
+    if let body = spec.body { content.body = body }
+    content.threadIdentifier = spec.threadIdentifier
+    content.categoryIdentifier = spec.categoryIdentifier
+    content.sound = spec.playsSound ? .default : nil
+    if spec.passive, #available(iOS 15.0, *) {
+      // `.passive` where the system has it, so it does not light the screen.
+      content.interruptionLevel = .passive
+    }
+    content.userInfo = spec.userInfo
+    return UNNotificationRequest(identifier: spec.identifier, content: content, trigger: nil)
   }
 
   // MARK: - Category
@@ -168,8 +153,10 @@ final class SocketNotificationPresenter: NSObject, NotificationPresenting {
   }
 }
 
-/// Answers "is this id already in the notification centre" from
-/// `getDeliveredNotifications` (SB-65).
+/// Finds the notification of a message in the notification centre from
+/// `getDeliveredNotifications` (SB-65): by `sinch.push.message_id` in its
+/// `userInfo` (the system's APNs notification, whose identifier is a UUID), else
+/// by its request identifier (one the SDK posted).
 final class SystemDeliveredNotificationLookup: DeliveredNotificationLookup {
   private let center: UNUserNotificationCenter
 
@@ -177,9 +164,18 @@ final class SystemDeliveredNotificationLookup: DeliveredNotificationLookup {
     self.center = center
   }
 
-  func isDelivered(identifier: String, completion: @escaping (Bool) -> Void) {
+  func deliveredNotification(
+    forMessageId messageId: String, completion: @escaping (DeliveredNotification?) -> Void
+  ) {
     center.getDeliveredNotifications { delivered in
-      completion(delivered.contains { $0.request.identifier == identifier })
+      let notifications = delivered.map {
+        DeliveredNotification(
+          identifier: $0.request.identifier,
+          categoryIdentifier: $0.request.content.categoryIdentifier,
+          threadIdentifier: $0.request.content.threadIdentifier,
+          userInfo: $0.request.content.userInfo)
+      }
+      completion(Self.notification(forMessageId: messageId, among: notifications))
     }
   }
 }

@@ -36,13 +36,21 @@ internal enum class ReportOutcome {
  *
  *     ReportEventsRequest { repeated ReportedEvent events = 1; }
  *     ReportedEvent { string message_id = 1; string subscriber_id = 2; PushEventType event_type = 4; }
- *     PushEventType.DELIVERED = 300
+ *     PushEventType.DELIVERED = 300, E2EE_DECRYPT_FAILED = 700
  *
  * Framed as gRPC-web over an HTTPS POST: `0x00`, a big-endian length, the protobuf.
  */
 internal object ReportWire {
 
-    const val DELIVERED_EVENT_TYPE = 300L
+    const val DELIVERED_EVENT_TYPE = 300
+
+    /** `PushEventType.E2EE_DECRYPT_FAILED`: a sealed push this device could not open (E17, E24). */
+    const val E2EE_DECRYPT_FAILED_EVENT_TYPE = 700
+
+    /** The event types a queued report may carry; anything else reads as DELIVERED. */
+    fun isReportableEventType(type: Int): Boolean =
+        type == DELIVERED_EVENT_TYPE || type == E2EE_DECRYPT_FAILED_EVENT_TYPE
+
     const val SERVICE_PATH = "sinch.push.sdk.v1beta1.SdkService/ReportEvents"
     const val CONTENT_TYPE = "application/grpc-web+proto"
     private const val GRPC_CONTENT_TYPE_PREFIX = "application/grpc"
@@ -73,14 +81,23 @@ internal object ReportWire {
         "authorization" to accessToken,
     )
 
-    fun requestBody(keys: List<Pair<String, String>>): ByteArray {
+    /** DELIVERED for each `(message id, subscriber id)`. */
+    fun requestBody(keys: List<Pair<String, String>>): ByteArray =
+        encode(keys.map { (messageId, subscriberId) -> ReportKey(messageId, subscriberId, DELIVERED_EVENT_TYPE) })
+
+    /** One event per [ReportKey], each with its own event type (300 or 700). */
+    @JvmName("requestBodyForRefs")
+    fun requestBody(refs: List<ReportKey>): ByteArray = encode(refs)
+
+    private fun encode(refs: List<ReportKey>): ByteArray {
         val message = ByteSink()
-        for ((messageId, subscriberId) in keys) {
+        for ((messageId, subscriberId, eventType) in refs) {
             val event = ByteSink()
             event.string(1, messageId)
             event.string(2, subscriberId)
             event.byte(0x20) // field 4, varint
-            event.varint(DELIVERED_EVENT_TYPE)
+            // K12: only 300 and 700 reach the wire; anything else is read as DELIVERED (iOS does the same).
+            event.varint((if (isReportableEventType(eventType)) eventType else DELIVERED_EVENT_TYPE).toLong())
             message.byte(0x0A) // ReportEventsRequest.events
             message.varint(event.size.toLong())
             message.bytes(event.toByteArray())

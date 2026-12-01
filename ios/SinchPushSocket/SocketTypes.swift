@@ -96,7 +96,7 @@ struct SocketConfiguration: Sendable, Equatable {
   /// is where a build-time injected version belongs. This constant is the
   /// fallback for a config that omits it, and `SocketSDKVersionTests` pins it
   /// against `package.json`, so it cannot drift silently.
-  static let defaultSDKVersion = "rn-sinch-push/1.1.0"
+  static let defaultSDKVersion = "rn-sinch-push/1.3.0"
 
   /// SB-19: the OS, not the `background` flag. See the type comment.
   static let platform = Sinch_Push_Delivery_V1beta1_Ws_Platform.ios
@@ -247,6 +247,30 @@ struct SocketMessageEvent: Sendable, Codable, Equatable {
   /// True once a local notification has been posted for this message, which is
   /// also the moment DISPLAYED is reported (SB-30).
   var shown: Bool
+  /// E2EE (n6): the same message id again, now decrypted after a fetch hint showed the fallback.
+  /// Optional so a persisted event from before E2EE still decodes.
+  var update: Bool?
+
+  init(
+    id: String, sinchMessageId: String, ackToken: String, title: String?, body: String?, imageUrl: String?,
+    metadata: [String: String], importance: Int, trigger: String?, enqueuedAt: Int64, receivedAt: Int64,
+    background: Bool = false, shown: Bool = false, update: Bool? = nil
+  ) {
+    self.id = id
+    self.sinchMessageId = sinchMessageId
+    self.ackToken = ackToken
+    self.title = title
+    self.body = body
+    self.imageUrl = imageUrl
+    self.metadata = metadata
+    self.importance = importance
+    self.trigger = trigger
+    self.enqueuedAt = enqueuedAt
+    self.receivedAt = receivedAt
+    self.background = background
+    self.shown = shown
+    self.update = update
+  }
 
   /// SB-36: absent is `nil`, never `""`.
   init(pooled: Sinch_Push_Delivery_V1beta1_Ws_PooledMessage, ackToken: String, receivedAt: Int64) {
@@ -265,6 +289,7 @@ struct SocketMessageEvent: Sendable, Codable, Equatable {
     self.receivedAt = receivedAt
     self.background = false
     self.shown = false
+    self.update = nil
   }
 
   /// `""` means "nobody typed this", so it maps to absent (SB-36). A populated
@@ -279,7 +304,8 @@ struct SocketMessageEvent: Sendable, Codable, Equatable {
       "id": id,
       "sinchMessageId": sinchMessageId,
       "ackToken": ackToken,
-      "metadata": metadata,
+      // S8: the sealed-push keys never reach JS, whatever the metadata holds.
+      "metadata": metadata.filter { !SocketMessageEvent.sealedKeys.contains($0.key) },
       "importance": importance,
       "enqueuedAt": enqueuedAt,
       "receivedAt": receivedAt,
@@ -290,8 +316,37 @@ struct SocketMessageEvent: Sendable, Codable, Equatable {
     if let body { out["body"] = body }
     if let imageUrl { out["imageUrl"] = imageUrl }
     if let trigger { out["trigger"] = trigger }
+    if update == true { out["update"] = true }
     return out
   }
+
+  static let encKey = "sinch.push.enc"
+  static let fetchKey = "sinch.push.fetch"
+
+  /// The event with an opened (or stripped) copy applied: its metadata, and the content fields it has (a `nil` field
+  /// keeps the frame's own, so the fallback text stays, K34).
+  func applying(_ copy: SocketE2eeCopy) -> SocketMessageEvent {
+    var event = self
+    event.metadata = copy.metadata
+    if let title = copy.title { event.title = title }
+    if let body = copy.body { event.body = body }
+    if let imageUrl = copy.imageUrl { event.imageUrl = imageUrl }
+    return event
+  }
+
+  static let deliveryGenerationKey = "sinch.push.env.delivery_generation"
+
+  func forNotification(generation: String?) -> SocketMessageEvent {
+    var event = self
+    event.metadata[Self.deliveryGenerationKey] = generation
+    return event
+  }
+
+  /// Wire keys and internal delivery metadata, stripped from every map that leaves native code.
+  static let sealedKeys: Set<String> = [
+    "sinch.push.enc", "sinch.push.fetch", "sinch.push.kid", "sinch.push.dec", "sinch.push.otp.code",
+    "sinch.push.env.fetch_reference", deliveryGenerationKey,
+  ]
 }
 
 // MARK: - Delivery status
@@ -363,6 +418,16 @@ struct PendingReport: Sendable, Codable, Equatable {
 
 // MARK: - Report outbox
 
+/// The `PushEventType`s a queued provider-push report may carry (`sdk.proto` ReportedEvent.event_type). The
+/// numbers are the wire's; the Core pod has its own copy in `ReportWire` (this module cannot see it).
+enum ReportEventType {
+  static let delivered: UInt64 = 300
+  /// A sealed push this device could not open (CONTRACT E17, E24).
+  static let e2eeDecryptFailed: UInt64 = 700
+
+  static func isReportable(_ type: UInt64) -> Bool { type == delivered || type == e2eeDecryptFailed }
+}
+
 /// One queued provider-push report.
 struct ReportOutboxEntry: Sendable, Codable, Equatable {
   /// `sinch.push.message_id`: the relay's message id.
@@ -371,4 +436,25 @@ struct ReportOutboxEntry: Sendable, Codable, Equatable {
   var subscriberId: String
   /// When the entry was queued, in epoch milliseconds.
   var enqueuedAtMs: Int64
+  /// The `PushEventType` to report: 300 (DELIVERED) or, for a sealed push this device could not open,
+  /// 700 (`E2EE_DECRYPT_FAILED`). An entry persisted before E2EE has none and reads as DELIVERED.
+  var eventType: UInt64 = ReportEventType.delivered
+
+  init(
+    messageId: String, subscriberId: String, enqueuedAtMs: Int64,
+    eventType: UInt64 = ReportEventType.delivered
+  ) {
+    self.messageId = messageId
+    self.subscriberId = subscriberId
+    self.enqueuedAtMs = enqueuedAtMs
+    self.eventType = eventType
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    messageId = try c.decode(String.self, forKey: .messageId)
+    subscriberId = try c.decode(String.self, forKey: .subscriberId)
+    enqueuedAtMs = try c.decode(Int64.self, forKey: .enqueuedAtMs)
+    eventType = try c.decodeIfPresent(UInt64.self, forKey: .eventType) ?? ReportEventType.delivered
+  }
 }

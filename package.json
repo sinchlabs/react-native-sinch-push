@@ -1,6 +1,6 @@
 {
   "name": "@sinch/react-native-sinch-push",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "React Native SDK for Sinch Push — identity registration and push receive handling, with native APNs (iOS) and Firebase Cloud Messaging (Android) device token capture. Supports both the old and new (TurboModule) architectures.",
   "main": "./lib/commonjs/index.js",
   "module": "./lib/module/index.js",
@@ -43,12 +43,14 @@
     "!android/gradlew.bat",
     "!android/local.properties",
     "!android/src/test",
+    "!android/src/androidTest",
     "!**/__tests__",
     "!**/__fixtures__",
     "!**/__mocks__",
     "!**/.*",
     "docs/otp.md",
-    "docs/otp-native-contract.md"
+    "docs/otp-native-contract.md",
+    "docs/e2ee.md"
   ],
   "scripts": {
     "test": "jest",

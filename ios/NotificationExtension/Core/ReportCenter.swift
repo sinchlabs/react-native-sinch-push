@@ -55,6 +55,7 @@ final class ReportCenter {
   private let queue = DispatchQueue(label: "com.sinch.push.reports.center")
   /// Set once ``configure(appGroup:)`` ran; guarded by `queue`.
   private var configured = false
+  private let configurationLock = NSLock()
 
   private func serial<T>(_ body: () -> T) -> T { queue.sync(execute: body) }
 
@@ -78,11 +79,18 @@ final class ReportCenter {
   /// no longer configured is removed from it, and so is the app-private copy once a group is set
   /// (it would keep the token past `setSession(nil)`, which clears only where it writes).
   /// Also reconnects to the background sessions that may have results waiting.
-  func configure(appGroup newGroup: String?) {
-    serial {
-      configured = true
-      applyConfiguration(appGroup: newGroup)
-      resumeSessionsNow()
+  @discardableResult
+  func configure(appGroup newGroup: String?, beforeChange: () -> Bool = { true }) -> Bool {
+    configurationLock.e2eeLocked {
+      let group = newGroup?.isEmpty == false ? newGroup : nil
+      // The callback can take the E2EE delivery lock. Run it outside the report queue, which key readers use.
+      guard serial({ appGroup }) == group || beforeChange() else { return false }
+      serial {
+        configured = true
+        applyConfiguration(appGroup: group)
+        resumeSessionsNow()
+      }
+      return true
     }
   }
 
@@ -109,6 +117,22 @@ final class ReportCenter {
     }
     if let dir = privateDirectory() { SharedReportSessionStore(directory: dir).clear() }
     if let group = appGroup, let dir = sharedDirectory(group) { SharedReportSessionStore(directory: dir).clear() }
+  }
+
+  /// The app's own directory, where the key lives in the mode without a notification service extension (H19). It is
+  /// never shared, whatever App Group is configured. `nil` when the app's Application Support cannot be made.
+  func e2eePrivateDirectory() -> URL? {
+    serial { privateDirectory() }
+  }
+
+  /// Where E2EE state lives: the directory the reports use. `shared` is `true` when it is the App Group's
+  /// (the extension can read it); a key registered from a private directory could never be opened by the
+  /// extension, so the app registers none then (K8) unless the host chose the mode without an extension (H19).
+  func e2eeDirectory() -> (url: URL, shared: Bool)? {
+    serial {
+      if let group = appGroup, let shared = sharedDirectory(group) { return (shared, true) }
+      return privateDirectory().map { ($0, false) }
+    }
   }
 
   // MARK: Background sessions
@@ -171,6 +195,17 @@ final class ReportCenter {
       guard let directory else { return [] }
       let sent = ReportMarkerStore(directory: directory, now: now).sentKeys()
       return outbox.filter { sent.contains($0.key) }
+    }
+  }
+
+  /// Whether the DELIVERED of a push is accounted for outside the app's outbox: sent, being sent by the extension's
+  /// background upload, or left by the extension as a retry for the app (P9: an extension failure waits for it).
+  func deliveryAccounted(messageId: String, subscriberId: String) -> Bool {
+    serial {
+      guard let directory else { return false }
+      let markers = ReportMarkerStore(directory: directory, now: now)
+      let key = ReportKey(messageId: messageId, subscriberId: subscriberId)
+      return markers.excludedKeys().contains(key) || markers.retryEntries().contains { $0.key == key }
     }
   }
 

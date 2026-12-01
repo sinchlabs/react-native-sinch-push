@@ -142,9 +142,21 @@ protocol NotificationPresenting: AnyObject {
   /// interruption level the platform has. The thread is the message's
   /// `trigger` when it has one, else ``kSinchPushNotificationThread``,
   /// whatever `alerting` says (see ``SocketNotificationStyle``).
+  ///
+  /// `replacing` is the system's own notification of the message (an APNs one,
+  /// whose request identifier is a system UUID, or the message id when sinch-push
+  /// sets the `apns-collapse-id`): the post then goes under THAT identifier, with
+  /// its category and thread, so it replaces it in place, silently and marked
+  /// (``kSinchPushReplacementMarkKey``). `nil` posts under the message id, as the
+  /// socket's own notifications do.
+  ///
+  /// `swept` is the foreground sweep's replacement (H19): it also carries ``kSinchPushSweptMarkKey``, so a tap on it
+  /// routes its content to JS. Only meaningful with `replacing`.
   func post(
     _ message: SocketMessageEvent,
     alerting: Bool,
+    replacing: DeliveredNotification?,
+    swept: Bool,
     completion: @escaping (Bool) -> Void)
 
   /// Whether the host app has registered an in-app handler, which is what
@@ -152,22 +164,79 @@ protocol NotificationPresenting: AnyObject {
   var handlerRegistered: Bool { get set }
 }
 
-/// Whether the system already has a notification with a given identifier in the
-/// notification centre (RN-045, SB-65).
+extension NotificationPresenting {
+  func post(_ message: SocketMessageEvent, alerting: Bool, completion: @escaping (Bool) -> Void) {
+    post(message, alerting: alerting, replacing: nil, swept: false, completion: completion)
+  }
+
+  func post(
+    _ message: SocketMessageEvent, alerting: Bool, replacing: DeliveredNotification?,
+    completion: @escaping (Bool) -> Void
+  ) {
+    post(message, alerting: alerting, replacing: replacing, swept: false, completion: completion)
+  }
+}
+
+/// A notification in the notification centre, as far as the SDK needs to know it.
+struct DeliveredNotification {
+  var identifier: String
+  var categoryIdentifier: String
+  var threadIdentifier: String
+  var userInfo: [AnyHashable: Any]
+
+  /// The relay's own notification (`source == "socket"` in its `userInfo`). Anything else is an APNs copy, whatever its
+  /// identifier is: with the `apns-collapse-id` it is the message id, the same as the relay's own.
+  var isSocketPosted: Bool { PushMessageIdentity.isSocketOriginated(userInfo: userInfo) }
+
+  init(
+    identifier: String, categoryIdentifier: String = "", threadIdentifier: String = "",
+    userInfo: [AnyHashable: Any] = [:]
+  ) {
+    self.identifier = identifier
+    self.categoryIdentifier = categoryIdentifier
+    self.threadIdentifier = threadIdentifier
+    self.userInfo = userInfo
+  }
+}
+
+/// The notification of a message already in the notification centre (RN-045,
+/// SB-65).
 ///
 /// A message APNs delivered while the app was in the background is on screen
 /// but was never seen in-process, so the seen set does not know it. When the
 /// socket later receives the same message it asks here before posting its own
-/// copy; the identifier is the message id on both channels (the APNs
-/// `apns-collapse-id` and the local request identifier), so a hit means the
-/// user already has it.
+/// copy, so a hit means the user already has it.
+///
+/// The request identifier is the message id for a notification the SDK posted
+/// itself. The system's own APNs notification has the `apns-collapse-id` as its
+/// identifier when sinch-push sets one (it does for installation subscribers: the
+/// tracking id, which is the message id), else a system UUID, and carries the
+/// message id in `userInfo["sinch.push.message_id"]` either way. So the lookup
+/// finds the notification of a message by that key first, and by the request
+/// identifier next, and ``DeliveredNotification/isSocketPosted`` says who posted
+/// it: an identifier equal to the message id cannot tell the two apart.
 ///
 /// A seam rather than a `UNUserNotificationCenter` call so the rule is
 /// testable. The live implementation answers from
 /// `getDeliveredNotifications`, on an arbitrary queue.
 protocol DeliveredNotificationLookup: AnyObject {
-  func isDelivered(identifier: String, completion: @escaping (Bool) -> Void)
+  /// The delivered notification of `messageId`, `nil` when none is in the notification centre.
+  func deliveredNotification(
+    forMessageId messageId: String, completion: @escaping (DeliveredNotification?) -> Void)
 }
+
+extension DeliveredNotificationLookup {
+  /// The rule of ``deliveredNotification(forMessageId:completion:)`` over a list of delivered notifications.
+  static func notification(
+    forMessageId messageId: String, among delivered: [DeliveredNotification]
+  ) -> DeliveredNotification? {
+    delivered.first { ($0.userInfo[kSinchPushMessageIdKey] as? String) == messageId }
+      ?? delivered.first { $0.identifier == messageId }
+  }
+}
+
+/// `userInfo` key of the message id on an APNs push from sinch-push.
+let kSinchPushMessageIdKey = "sinch.push.message_id"
 
 /// The `UNNotificationContent.threadIdentifier` a socket notification falls
 /// back to when its message has no `trigger` (SB-63).
@@ -192,6 +261,113 @@ struct SocketNotificationStyle: Equatable {
     }
     playsSound = alerting
     passive = !alerting
+  }
+}
+
+/// `userInfo` key of the silent replacement this SDK posts over an APNs notification in the tray. Posting one in the
+/// foreground makes the system ask `willPresent` about it again: a non-remote request carrying the mark is answered with
+/// the list only (no banner, no sound, no JS event, no host delegate). Private to the SDK.
+let kSinchPushReplacementMarkKey = "sinch.push.e2ee.replacement"
+
+/// `userInfo` key of a replacement the foreground sweep of the mode without an extension made (H19), besides
+/// ``kSinchPushReplacementMarkKey``. Nothing was routed to JS when it was posted, so a tap on it routes its content, as a tap
+/// on the fallback does. Private to the SDK.
+let kSinchPushSweptMarkKey = "sinch.push.e2ee.swept"
+
+/// The category id for socket notifications. `SinchPush.mm` and the Swift presenter must agree on it, and it is part of
+/// the notification, so a dismiss action can be traced back to a pooled message.
+let kSinchPushSocketNotificationCategory = "sinchpush.socket"
+
+/// The `userInfo` keys a socket notification carries (RN-019).
+enum SocketNotificationUserInfoKey {
+  static let messageId = "messageId"
+  static let sinchMessageId = "sinchMessageId"
+  static let source = "source"
+  static let socketSource = "socket"
+}
+
+extension PushMessageIdentity {
+  /// The silent replacement this SDK posted itself (``kSinchPushReplacementMarkKey``), seen again by `willPresent`: a
+  /// local notification only. A remote payload that carries the key is an ordinary push.
+  static func isE2eeReplacement(userInfo: [AnyHashable: Any], isRemote: Bool) -> Bool {
+    !isRemote && (userInfo[kSinchPushReplacementMarkKey] as? String) == "1"
+  }
+
+  /// A replacement the foreground sweep made (``kSinchPushSweptMarkKey``): a local notification only.
+  static func isE2eeSwept(userInfo: [AnyHashable: Any], isRemote: Bool) -> Bool {
+    !isRemote && (userInfo[kSinchPushSweptMarkKey] as? String) == "1"
+  }
+
+  /// The `userInfo` JS gets for a tap on a sweep replacement (R7): the private marks are out, and so is `aps.alert`. The
+  /// replacement keeps the fallback's payload, and its `aps.alert` is the generic fallback text: next to the real title and
+  /// body (the notification's own, passed apart) JS would otherwise read the fallback as the message's title or body.
+  static func sweptTapUserInfo(_ userInfo: [AnyHashable: Any]) -> [AnyHashable: Any] {
+    var cleaned = userInfo
+    cleaned.removeValue(forKey: kSinchPushReplacementMarkKey)
+    cleaned.removeValue(forKey: kSinchPushSweptMarkKey)
+    if var aps = cleaned["aps"] as? [AnyHashable: Any] {
+      aps.removeValue(forKey: "alert")
+      cleaned["aps"] = aps
+    }
+    return cleaned
+  }
+}
+
+/// What the notification of a socket message is, before it becomes a `UNNotificationRequest`: the pure half of the
+/// presenter, so identifier, category, thread, `userInfo`, sound and interruption level are testable without
+/// UserNotifications.
+struct SocketNotificationSpec {
+  var identifier: String
+  var title: String?
+  var body: String?
+  var categoryIdentifier: String
+  var threadIdentifier: String
+  var userInfo: [AnyHashable: Any]
+  var playsSound: Bool
+  /// `.passive` where the platform has it.
+  var passive: Bool
+
+  /// - Parameters:
+  ///   - replacing: the system's own APNs notification of the message: the spec then keeps its identifier,
+  ///     category and thread and stays an APNs notification (no socket keys), with the sealed keys out, the content's
+  ///     metadata on top and the replacement mark (``kSinchPushReplacementMarkKey``) set. `nil` is the socket's own
+  ///     notification under the message id.
+  ///   - swept: the replacement is the foreground sweep's (H19): it also carries ``kSinchPushSweptMarkKey``.
+  init(for message: SocketMessageEvent, alerting: Bool, replacing: DeliveredNotification?, swept: Bool = false) {
+    let style = SocketNotificationStyle(alerting: alerting, trigger: message.trigger)
+    title = message.title
+    body = message.body
+    playsSound = style.playsSound
+    passive = style.passive
+    if let replacing {
+      identifier = replacing.identifier
+      categoryIdentifier = replacing.categoryIdentifier
+      threadIdentifier = replacing.threadIdentifier.isEmpty ? style.threadIdentifier : replacing.threadIdentifier
+      var info = replacing.userInfo.filter {
+        guard let key = $0.key as? String else { return true }
+        return !SocketMessageEvent.sealedKeys.contains(key)
+          && key != SocketNotificationUserInfoKey.source && key != SocketNotificationUserInfoKey.messageId
+          && key != SocketNotificationUserInfoKey.sinchMessageId
+      }
+      for (key, value) in message.metadata
+      where key != SocketNotificationUserInfoKey.source && key != SocketNotificationUserInfoKey.messageId
+        && key != SocketNotificationUserInfoKey.sinchMessageId
+      {
+        info[key] = value
+      }
+      info[kSinchPushReplacementMarkKey] = "1"
+      if swept { info[kSinchPushSweptMarkKey] = "1" }
+      userInfo = info
+    } else {
+      identifier = socketNotificationIdentifier(messageId: message.id)
+      categoryIdentifier = kSinchPushSocketNotificationCategory
+      threadIdentifier = style.threadIdentifier
+      var info: [AnyHashable: Any] = message.metadata
+      info[SocketNotificationUserInfoKey.messageId] = message.id
+      info[SocketNotificationUserInfoKey.sinchMessageId] = message.sinchMessageId
+      info[SocketNotificationUserInfoKey.source] = SocketNotificationUserInfoKey.socketSource
+      userInfo = info
+    }
   }
 }
 

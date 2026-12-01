@@ -77,6 +77,8 @@ public final class SinchPushSocketFacade: NSObject {
   /// The provider-push report outbox.
   private let reportOutbox: ReportOutbox
   private let pushDecider: PushPresentationDecider
+  /// The ids the APNs path marked first, across launches (H19): the sweep and a tap read them.
+  private let apnsMarks: AppApnsMarks
   private let logger: SocketLogger
   /// The socket seam. Held as a property rather than a literal in
   /// ``makeClient()`` because "relay off ⇒ no socket" (SB-66) is only a testable
@@ -94,6 +96,9 @@ public final class SinchPushSocketFacade: NSObject {
   /// The config most recently handed to ``start(config:)``, kept so a token
   /// refresh can rebuild it (SB-48) without JS resending everything.
   private var currentConfiguration: SocketConfiguration?
+  /// E2EE (R2): what the socket client and the push path open sealed pushes with. Attached once at module
+  /// load (`SinchPushE2ee.install()`), before any client exists.
+  private(set) var e2ee: SocketE2ee?
   // MARK: - Init
 
   /// The initialiser is internal on purpose: every dependency type is internal
@@ -112,7 +117,8 @@ public final class SinchPushSocketFacade: NSObject {
     logger: SocketLogger = PrintSocketLogger(),
     transportFactory: SocketTransportFactory = URLSessionWebSocketTransportFactory(),
     scheduler: Scheduler = DispatchScheduler(),
-    lifecycleFactory: SocketLifecycleObserverFactory? = nil
+    lifecycleFactory: SocketLifecycleObserverFactory? = nil,
+    apnsMarks: AppApnsMarks = AppApnsMarks()
   ) {
     self.store = store
     self.tokenStore = tokenStore
@@ -128,6 +134,7 @@ public final class SinchPushSocketFacade: NSObject {
     let clock: () -> Int64 = { [scheduler] in scheduler.nowMs() }
     let outbox = reportOutbox ?? ReportOutbox(store: store, now: clock)
     self.reportOutbox = outbox
+    self.apnsMarks = apnsMarks
     self.pushDecider = PushPresentationDecider(
       registry: registry,
       outbox: outbox,
@@ -135,7 +142,8 @@ public final class SinchPushSocketFacade: NSObject {
         NotificationCenter.default.post(
           name: Notification.Name(SinchPushSocketFacade.reportQueuedNotificationName),
           object: nil)
-      })
+      },
+      persistedMarks: apnsMarks)
     self.logger = logger
     super.init()
     LegacyOtpCleanup.runOnce()
@@ -173,7 +181,8 @@ public final class SinchPushSocketFacade: NSObject {
       seenRegistry: seenRegistry,
       onOtpHint: { [weak self] messageId in
         self?.delegate?.socketFacadeDidEmitOtpHint?(messageId)
-      })
+      },
+      e2ee: e2ee)
     client.setCallbacks(
       SocketClient.Callbacks(
         onState: { [weak self] state in
@@ -301,9 +310,22 @@ public final class SinchPushSocketFacade: NSObject {
     return messages.map { $0.dictionary } as NSArray
   }
 
+  /// The persisted pending list in its stored form (sealed entries keep their `enc`). Read from the store, not the
+  /// client, so it is safe from any thread and answers before a client exists. The key store asks it which `previous`
+  /// key a stored entry still needs (R3-7).
+  func storedPendingMessages() -> [(id: String, metadata: [String: String])] {
+    store.loadPendingMessages().map { (id: $0.id, metadata: $0.metadata) }
+  }
+
   /// `clearPendingPushMessages()`.
   @objc public func clearPendingMessages() {
-    client?.clearPendingMessages()
+    // An identity can retire during startup, before a relay client has loaded the list.
+    if let client {
+      client.clearPendingMessages()
+    } else {
+      store.savePendingMessages([])
+      e2ee?.retainFetched(only: [])
+    }
   }
 
   /// `reportPushMessageStatus(messageId, status)` — RN-004's public API.
@@ -359,6 +381,130 @@ public final class SinchPushSocketFacade: NSObject {
       userInfo: userInfo as? [AnyHashable: Any] ?? [:], appIsActive: appIsActive) == .present
   }
 
+  // MARK: - E2EE (R2, R6)
+
+  func attachE2ee(_ e2ee: SocketE2ee) {
+    self.e2ee = e2ee
+    // K1: the extension's marks (channel `apns`) make the relay's copy of a shown push a duplicate.
+    seenRegistry.attachApnsMarks { [weak e2ee] in e2ee?.apnsMarked(messageId: $0) ?? false }
+  }
+
+  /// A sealed push this device could not open: one type-700 report (`E2EE_DECRYPT_FAILED`) through the same
+  /// outbox, after the DELIVERED that was queued first (M8). The code stays on the device. `false` when it was
+  /// queued already or the push names no subscriber.
+  @discardableResult
+  @objc public func queueE2eeFailureReport(messageId: String, subscriberId: String) -> Bool {
+    guard reportOutbox.enqueue(
+      messageId: messageId, subscriberId: subscriberId, eventType: ReportEventType.e2eeDecryptFailed)
+    else { return false }
+    NotificationCenter.default.post(
+      name: Notification.Name(SinchPushSocketFacade.reportQueuedNotificationName), object: nil)
+    return true
+  }
+
+  /// Whether the DELIVERED of this message is queued in the outbox (or was, and was acknowledged): the app's half of
+  /// "accounted for" before an extension failure is reported (P9).
+  func isDeliveredQueued(messageId: String, subscriberId: String) -> Bool {
+    reportOutbox.hasHandled(messageId: messageId, subscriberId: subscriberId, eventType: ReportEventType.delivered)
+  }
+
+  /// A lookup miss this soon after `willPresent` started the fetch may only mean the system had not listed the notification
+  /// yet (F6): it is asked once more after ``e2eeLookupRetryDelayMs``.
+  static let e2eeLookupRetryWindowMs: Int64 = 1_000
+  static let e2eeLookupRetryDelayMs = 1_000
+
+  /// The scheduler's clock, for the caller that starts a fetch and hands the time to ``presentE2eeUpdate``.
+  func e2eeNowMs() -> Int64 { scheduler.nowMs() }
+
+  /// A hint's fetched content replaces the fallback in the tray, silently (n6). The fallback is the system's APNs
+  /// notification, whose request identifier is a UUID, or the message id when sinch-push sets the `apns-collapse-id`: it
+  /// is found by the message id in its `userInfo` and replaced under ITS identifier, category and thread.
+  ///
+  /// - Parameter fetchStartedAtMs: when `willPresent` started the fetch (``e2eeNowMs()``). A miss within
+  ///   ``e2eeLookupRetryWindowMs`` of it is asked once more (F6); `nil` asks once.
+  func presentE2eeUpdate(
+    messageId: String, sinchMessageId: String, title: String?, body: String?, imageUrl: String?,
+    metadata: [String: String], fetchStartedAtMs: Int64? = nil
+  ) {
+    let event = SocketMessageEvent(
+      id: messageId, sinchMessageId: sinchMessageId, ackToken: "", title: title, body: body, imageUrl: imageUrl,
+      metadata: metadata, importance: 0, trigger: nil, enqueuedAt: 0, receivedAt: scheduler.nowMs(), update: true)
+    replaceFallback(event, identityEpoch: e2ee?.identityEpoch, fetchStartedAtMs: fetchStartedAtMs)
+  }
+
+  /// Only while the fallback is still in the tray (I5): a notification the user dismissed does not come back. The lookup
+  /// answers on the system's queue and may suspend across an identity change, which retires the result (F5, as native).
+  private func replaceFallback(_ event: SocketMessageEvent, identityEpoch: Int?, fetchStartedAtMs: Int64?) {
+    deliveredNotifications.deliveredNotification(forMessageId: event.id) { [weak self] delivered in
+      guard let self, self.e2ee?.identityEpoch == identityEpoch else { return }
+      guard let delivered else {
+        if let startedAt = fetchStartedAtMs,
+          self.scheduler.nowMs() - startedAt < Self.e2eeLookupRetryWindowMs
+        {
+          _ = self.scheduler.schedule(after: Self.e2eeLookupRetryDelayMs) {
+            self.replaceFallback(event, identityEpoch: identityEpoch, fetchStartedAtMs: nil)
+          }
+        }
+        return
+      }
+      if let generation = event.metadata[SocketMessageEvent.deliveryGenerationKey] {
+        self.e2ee?.commitDelivery(generation: generation) {
+          self.presenter.post(event, alerting: false, replacing: delivered) { _ in }
+        }
+      } else {
+        self.presenter.post(event, alerting: false, replacing: delivered) { _ in }
+      }
+    }
+  }
+
+  /// `willPresent`: whether this is the silent replacement the SDK posted itself (a local notification carrying
+  /// ``kSinchPushReplacementMarkKey``). It is answered with the list only: no banner, no sound, no JS event, no host delegate.
+  @objc public func isE2eeReplacement(userInfo: NSDictionary, isRemote: Bool) -> Bool {
+    PushMessageIdentity.isE2eeReplacement(userInfo: userInfo as? [AnyHashable: Any] ?? [:], isRemote: isRemote)
+  }
+
+  // MARK: - E2EE without an extension (H19)
+
+  /// The decider for the sweep and for a tap: DELIVERED for a message nobody saw yet, and an id this app's own APNs path
+  /// marked in an earlier process is the app's own (R1), not another channel's copy. `false`: another channel delivered it.
+  func decideForE2eeSweep(userInfo: [AnyHashable: Any], requestIdentifier: String) -> Bool {
+    pushDecider.decide(
+      userInfo: userInfo, requestIdentifier: requestIdentifier, countsMarksOfEarlierLaunches: true) == .present
+  }
+
+  /// A tap on a push: queues its DELIVERED when no channel did, and counts what this app marked in an earlier process
+  /// (R3 of H19). The result does not stop the tap: a tapped message always reaches JS.
+  @objc public func noteTappedPush(userInfo: NSDictionary, requestIdentifier: String) {
+    _ = decideForE2eeSweep(userInfo: userInfo as? [AnyHashable: Any] ?? [:], requestIdentifier: requestIdentifier)
+  }
+
+  /// The sweep's replacement: the decrypted content under the identifier of the fallback it replaces, silently, marked as the
+  /// sweep's. Its `willPresent` is answered with the list only, so there is no second banner and no JS event.
+  func presentSweptReplacement(
+    identifier: String, messageId: String, categoryIdentifier: String, threadIdentifier: String,
+    userInfo: [AnyHashable: Any], title: String?, body: String?, imageUrl: String?, metadata: [String: String]
+  ) {
+    let event = SocketMessageEvent(
+      id: messageId, sinchMessageId: metadata[kSinchPushMessageIdKey] ?? "", ackToken: "", title: title, body: body,
+      imageUrl: imageUrl, metadata: metadata, importance: 0, trigger: nil, enqueuedAt: 0,
+      receivedAt: scheduler.nowMs(), update: true)
+    let replaced = DeliveredNotification(
+      identifier: identifier, categoryIdentifier: categoryIdentifier, threadIdentifier: threadIdentifier,
+      userInfo: userInfo)
+    presenter.post(event, alerting: false, replacing: replaced, swept: true) { _ in }
+  }
+
+  /// A wipe of the keys (another user, withdraw, logout): the marks of the previous identity go.
+  @objc public func clearApnsMarks() {
+    apnsMarks.removeAll()
+  }
+
+  /// `didReceiveNotificationResponse`: whether this is the sweep's replacement (a local notification carrying
+  /// ``kSinchPushSweptMarkKey``): a tap on it routes its content to JS.
+  @objc public func isE2eeSwept(userInfo: NSDictionary, isRemote: Bool) -> Bool {
+    PushMessageIdentity.isE2eeSwept(userInfo: userInfo as? [AnyHashable: Any] ?? [:], isRemote: isRemote)
+  }
+
   // MARK: - OTP
 
   /// An OTP push that reached the app outside the socket (willPresent, tap, silent wake): emits
@@ -395,17 +541,20 @@ public final class SinchPushSocketFacade: NSObject {
         "messageId": entry.messageId,
         "subscriberId": entry.subscriberId,
         "enqueuedAt": NSNumber(value: entry.enqueuedAtMs),
+        "eventType": NSNumber(value: entry.eventType),
       ] as NSDictionary
     }
   }
 
   /// `removeReportOutboxEntries(entries)` — drops the reports JS flushed; entries without both keys are ignored.
   @objc public func removeReportOutboxEntries(_ entries: [NSDictionary]) {
-    let keys = entries.compactMap { entry -> (messageId: String, subscriberId: String)? in
+    let keys = entries.compactMap { entry -> (messageId: String, subscriberId: String, eventType: UInt64)? in
       guard let messageId = entry["messageId"] as? String, !messageId.isEmpty,
         let subscriberId = entry["subscriberId"] as? String, !subscriberId.isEmpty
       else { return nil }
-      return (messageId, subscriberId)
+      // No type is a DELIVERED (an entry from before E2EE).
+      let type = (entry["eventType"] as? NSNumber)?.uint64Value ?? ReportEventType.delivered
+      return (messageId, subscriberId, type)
     }
     reportOutbox.remove(keys: keys)
   }

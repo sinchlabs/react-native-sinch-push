@@ -402,33 +402,80 @@ final class FakeNotificationPresenter: NotificationPresenting {
   private(set) var posted: [SocketMessageEvent] = []
   /// `alerting` of each post, parallel to ``posted`` (SB-63).
   private(set) var postedAlerting: [Bool] = []
+  /// The notification each post replaced, parallel to ``posted``: `nil` for a post under the message id.
+  private(set) var postedReplacing: [DeliveredNotification?] = []
   /// Runs inside `post`, before the completion — for asserting what had already
   /// happened by the time the notification work started (SB-62).
   var onPost: ((SocketMessageEvent) -> Void)?
 
+  /// `swept` of each post, parallel to ``posted`` (H19).
+  private(set) var postedSwept: [Bool] = []
+
   func post(
-    _ message: SocketMessageEvent, alerting: Bool, completion: @escaping (Bool) -> Void
+    _ message: SocketMessageEvent, alerting: Bool, replacing: DeliveredNotification?, swept: Bool,
+    completion: @escaping (Bool) -> Void
   ) {
     posted.append(message)
     postedAlerting.append(alerting)
+    postedReplacing.append(replacing)
+    postedSwept.append(swept)
     onPost?(message)
     completion(acceptsPost)
   }
 }
 
-/// The notification centre's delivered list, held by the test (RN-045, SB-65).
+/// The notification centre as the system keeps it (RN-045, SB-65): every entry has a request identifier, a category, a
+/// thread and a `userInfo`, and the lookup applies the production rule to them. A notification the SDK posted has the
+/// message id as its identifier and `source = "socket"`; the system's own APNs notification has a UUID, or the message id
+/// when sinch-push sets the `apns-collapse-id` (it does for installation subscribers), and the message id in `userInfo`.
 final class FakeDeliveredNotifications: DeliveredNotificationLookup {
-  /// Identifiers the "system" already shows.
-  var delivered: Set<String> = []
+  private(set) var notifications: [DeliveredNotification] = []
   private(set) var asked: [String] = []
   /// When `false` the answer is held until ``flush()``, like the real
   /// asynchronous `getDeliveredNotifications`.
   var answersInline = true
   private var pending: [() -> Void] = []
+  /// The next lookups answer nothing, then the tray (the system had not listed the notification yet).
+  var missesBeforeListing = 0
 
-  func isDelivered(identifier: String, completion: @escaping (Bool) -> Void) {
-    asked.append(identifier)
-    let answer = { completion(self.delivered.contains(identifier)) }
+  /// Notifications the SDK posted under these message ids (the identifier is the message id), or none.
+  var delivered: Set<String> {
+    get { Set(notifications.map(\.identifier)) }
+    set {
+      notifications = newValue.sorted().map {
+        DeliveredNotification(identifier: $0, userInfo: ["source": "socket"])
+      }
+    }
+  }
+
+  /// The system's APNs notification of `messageId`: a fresh UUID as the identifier, or the message id itself when
+  /// `collapseId` is set (sinch-push's `apns-collapse-id`), and the message id in `userInfo`.
+  @discardableResult
+  func deliverApnsNotification(
+    messageId: String, collapseId: Bool = false, category: String = "chat", thread: String = "t",
+    userInfo: [AnyHashable: Any] = [:]
+  ) -> String {
+    let identifier = collapseId ? messageId : UUID().uuidString
+    var info = userInfo
+    info[kSinchPushMessageIdKey] = messageId
+    notifications.append(
+      DeliveredNotification(
+        identifier: identifier, categoryIdentifier: category, threadIdentifier: thread, userInfo: info))
+    return identifier
+  }
+
+  func deliveredNotification(
+    forMessageId messageId: String, completion: @escaping (DeliveredNotification?) -> Void
+  ) {
+    asked.append(messageId)
+    let answer = {
+      if self.missesBeforeListing > 0 {
+        self.missesBeforeListing -= 1
+        completion(nil)
+        return
+      }
+      completion(Self.notification(forMessageId: messageId, among: self.notifications))
+    }
     if answersInline { answer() } else { pending.append(answer) }
   }
 
@@ -695,6 +742,7 @@ func makeHarness(
   registry: SeenMessageRegistry? = nil,
   onOtpHint: ((String) -> Void)? = nil,
   onMessage: ((SocketMessageEvent) -> Void)? = nil,
+  e2ee: SocketE2ee? = nil,
   start: Bool = true
 ) -> SocketHarness {
   let scheduler = ManualScheduler()
@@ -718,6 +766,7 @@ func makeHarness(
     deliveredNotifications: delivered,
     seenRegistry: registry,
     onOtpHint: onOtpHint,
+    e2ee: e2ee,
     callbacks: SocketClient.Callbacks(
       onState: { recorder.record($0) },
       onMessage: {

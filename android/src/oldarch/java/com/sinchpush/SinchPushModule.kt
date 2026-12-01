@@ -86,6 +86,33 @@ class SinchPushModule(reactContext: ReactApplicationContext) :
     impl.setOtpScreenSecure(secure, viewTag, promise)
 
   @ReactMethod
+  fun configureE2ee(extensionConfigured: Boolean, promise: Promise) =
+    impl.configureE2ee(extensionConfigured, promise)
+
+  @ReactMethod
+  fun configureE2eeWithoutExtension(enabled: Boolean, promise: Promise) =
+    impl.configureE2eeWithoutExtension(enabled, promise)
+
+  @ReactMethod
+  fun bindE2eeIdentity(appId: String, userId: String, promise: Promise) =
+    impl.bindE2eeIdentity(appId, userId, promise)
+
+  @ReactMethod
+  fun getE2eeKey(appId: String, promise: Promise) = impl.getE2eeKey(appId, promise)
+
+  @ReactMethod
+  fun confirmE2eeKey(keyId: String, promise: Promise) = impl.confirmE2eeKey(keyId, promise)
+
+  @ReactMethod
+  fun confirmE2eeWithdraw(promise: Promise) = impl.confirmE2eeWithdraw(promise)
+
+  @ReactMethod
+  fun clearE2eeKeys(promise: Promise) = impl.clearE2eeKeys(promise)
+
+  @ReactMethod
+  fun consumeE2eeResubscribe(promise: Promise) = impl.consumeE2eeResubscribe(promise)
+
+  @ReactMethod
   fun getReportOutbox(promise: Promise) = impl.getReportOutbox(promise)
 
   @ReactMethod

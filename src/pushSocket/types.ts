@@ -123,6 +123,13 @@ export interface PushSocketMessage {
   background: boolean;
   /** True when a local system notification was posted. */
   shown: boolean;
+  /**
+   * E2EE (n6): the message arrived first with its fallback text (a fetch hint) and this is the
+   * same message id again, now with the decrypted content. Replace by `id`; it is never a new message.
+   * On Android the first event can come from the FCM path (`SinchPush:onPushReceived`) and the
+   * `update` from the relay (`SinchPush:onSocketMessage`): key both streams by message id.
+   */
+  update?: boolean;
 }
 
 export type SocketMessageHandler = (message: PushSocketMessage) => void;

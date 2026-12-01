@@ -50,6 +50,24 @@ static UNNotificationPresentationOptions SinchPushDefaultPresentationOptions(voi
 /** A background push left a DELIVERED report for JS to flush; JS answers `completeBackgroundWake`. */
 static NSString *const kEventBackgroundWake = @"SinchPushBackgroundWake";
 
+// A wake caused only by a pending E2EE re-send flag costs up to the whole JS wake deadline. A flag that cannot clear
+// yet (no key to offer before first unlock, no identity) must not cost that on every push: one such wake per interval.
+static NSString *const kSinchPushResubscribeWakeAtKey = @"SinchPushE2eeResubscribeWakeAt";
+static const NSTimeInterval kSinchPushResubscribeWakeInterval = 15 * 60;
+
+static BOOL SinchPushTakeResubscribeWake(void) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  id last = [defaults objectForKey:kSinchPushResubscribeWakeAtKey];
+  NSDate *now = [NSDate date];
+  if ([last isKindOfClass:NSDate.class]) {
+    NSTimeInterval since = [now timeIntervalSinceDate:(NSDate *)last];
+    // A clock that went backwards (since < 0) does not block the wake.
+    if (since >= 0 && since < kSinchPushResubscribeWakeInterval) return NO;
+  }
+  [defaults setObject:now forKey:kSinchPushResubscribeWakeAtKey];
+  return YES;
+}
+
 /** iOS gives a background fetch ~30 s; the handler must be called before then. */
 static const NSTimeInterval kBackgroundWakeTimeoutSeconds = 25.0;
 
@@ -100,17 +118,79 @@ static void SinchPushFinishWake(NSString *wakeId, UIBackgroundFetchResult result
 
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
 /**
+ * Set (main queue) when the module installed its own notification delegate. From then on the module routes the taps, and
+ * the early delegate, which another library's delegate may still forward to, only forwards (H19, no second route).
+ */
+static BOOL gSinchPushModuleOwnsDelegate = NO;
+
+/**
  * S7: the one handoff of a default-action OTP tap, used by both delegates: emitted to JS's ready OTP
  * hint listener, else kept for consumeLaunchOtpHint. One lock decides (SinchPushLaunchOtpHint).
  */
-static void SinchPushHandOffOtpTap(NSDictionary *userInfo) {
-  NSString *tappedId = [SinchPushOtpPolicy messageIdOf:userInfo];
-  if (tappedId.length == 0) { return; }
-  [SinchPushLaunchOtpHint.shared handOff:tappedId emit:^{
+static void SinchPushHandOffOtpTap(NSDictionary *userInfo, BOOL isRemote) {
+  [SinchPushE2ee handOffOtpTap:userInfo isRemote:isRemote emit:^{
     [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:userInfo];
   }];
 }
+
+// Declared here for the helper below; defined in the module's implementation.
+@interface SinchPush (SinchPushTapMessage)
++ (NSDictionary *)messageDictFromUserInfo:(NSDictionary *)userInfo source:(NSString *)source;
+@end
+
+/**
+ * H19 (R1): the one routing of a tap on a sealed push, used by both delegates (the early one sees a cold-start tap before
+ * JS and the module exist; the mode is persisted, so `resolveTap` works there). Does DELIVERED (M8), the open or the tapped
+ * fetch, and the retry entry, then hands the content to JS: the OTP hint path for an OTP, else a message that JS gets once
+ * its push listener is ready (`SinchPushLaunchTaps`: emitted at once when ready, else kept). `emit` is the module's own
+ * emit, `nil` for the early delegate, which always keeps it. Only the default action of a non-socket notification.
+ */
+static void SinchPushRouteSealedTap(UNNotificationResponse *response, NSDictionary *userInfo,
+                                    BOOL isPushTrigger, void (^emit)(NSDictionary *message)) {
+  if (![response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) { return; }
+  NSDictionary *tapped = [SinchPushE2ee resolveTap:(userInfo ?: @{})
+                                          isRemote:isPushTrigger
+                                 requestIdentifier:response.notification.request.identifier
+                                             title:response.notification.request.content.title
+                                              body:response.notification.request.content.body];
+  if (!tapped) { return; }
+  NSDictionary *tappedInfo = tapped[@"userInfo"];
+  NSString *generation = tapped[@"generation"];
+  if ([SinchPushOtpPolicy isOtpPayload:tappedInfo]) {
+    // A sealed push that opened to an OTP: the OTP path only, never the generic event (S2, K4).
+    [SinchPushE2ee handOffOpenedOtpTap:tappedInfo generation:generation emit:^{
+      [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:tappedInfo];
+    }];
+    return;
+  }
+  NSMutableDictionary *message = [[SinchPush messageDictFromUserInfo:tappedInfo source:@"apns"] mutableCopy];
+  if (tapped[@"title"]) message[@"title"] = tapped[@"title"];
+  if (tapped[@"body"]) message[@"body"] = tapped[@"body"];
+  // R2: a tap is told apart from a receipt, so a host can drop the message it holds already for this id.
+  message[@"tapped"] = @YES;
+  void (^emitNow)(void) = nil;
+  if (emit) { emitNow = ^{ emit(message); }; }
+  [SinchPushE2ee handOffOpenedTap:message generation:generation emit:emitNow];
+}
 #endif
+
+static BOOL SinchPushDeliverCurrentNotification(UNNotification *notification, void (^deliver)(void)) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  return [SinchPushE2ee withCurrentNotification:(notification.request.content.userInfo ?: @{})
+                                       isRemote:[notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]]
+                                        perform:deliver];
+#else
+  deliver();
+  return YES;
+#endif
+}
+
+static void SinchPushPresentCurrentNotification(UNNotification *notification, UNNotificationPresentationOptions options,
+                                                void (^completion)(UNNotificationPresentationOptions)) {
+  if (!SinchPushDeliverCurrentNotification(notification, ^{ completion(options); })) {
+    completion(UNNotificationPresentationOptionNone);
+  }
+}
 
 /**
  * S7: a minimal delegate installed at app launch, before the bridge creates the module. The system
@@ -149,6 +229,11 @@ static void SinchPushHandOffOtpTap(NSDictionary *userInfo) {
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  BOOL isRemote = [notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
+  if ([SinchPushE2ee isRetiredDelivery:(notification.request.content.userInfo ?: @{}) isRemote:isRemote]) {
+    completionHandler(UNNotificationPresentationOptionNone);
+    return;
+  }
   // S2: an OTP payload never reaches the previous delegate. M2: with no previous delegate the
   // system's own foreground behaviour (present nothing) stands until the module takes over.
   BOOL forwards = [SinchPushOtpPolicy
@@ -157,12 +242,13 @@ static void SinchPushHandOffOtpTap(NSDictionary *userInfo) {
 #else
   BOOL forwards = [self.previousDelegate respondsToSelector:_cmd];
 #endif
-  if (forwards) {
+  if (forwards && SinchPushDeliverCurrentNotification(notification, ^{
     [self.previousDelegate userNotificationCenter:center
-                          willPresentNotification:notification
-                            withCompletionHandler:completionHandler];
-    return;
-  }
+                           willPresentNotification:notification
+                             withCompletionHandler:^(UNNotificationPresentationOptions options) {
+      SinchPushPresentCurrentNotification(notification, options, completionHandler);
+    }];
+  })) { return; }
   completionHandler(UNNotificationPresentationOptionNone);
 }
 
@@ -171,22 +257,38 @@ static void SinchPushHandOffOtpTap(NSDictionary *userInfo) {
              withCompletionHandler:(void (^)(void))completionHandler {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
   NSDictionary *userInfo = response.notification.request.content.userInfo ?: @{};
+  BOOL isRemote = [response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
+  if ([SinchPushE2ee isRetiredDelivery:userInfo isRemote:isRemote]) {
+    completionHandler();
+    return;
+  }
   // Same rule as the module (S2/S3): an OTP push tap is a hint, never forwarded.
   if ([SinchPushOtpPolicy isOtpPayload:userInfo]) {
     if ([response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]] &&
         [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
-      SinchPushHandOffOtpTap(userInfo);
+      SinchPushHandOffOtpTap(userInfo, isRemote);
     }
     completionHandler();
     return;
   }
-#endif
-  if ([self.previousDelegate respondsToSelector:_cmd]) {
-    [self.previousDelegate userNotificationCenter:center
-                   didReceiveNotificationResponse:response
-                            withCompletionHandler:completionHandler];
-    return;
+  // H19 (R1): a cold-start tap on a sealed push of the mode without an extension arrives here, before JS and the module:
+  // routed now (DELIVERED, open or fetch) and kept for JS's push listener. The host's own handling follows as before.
+  // Not once the module owns the delegate: another library (e.g. RNFirebase) may have installed its own delegate after
+  // ours, chained to the module's and forwarding to this one too, and the module routed this tap already (a second route
+  // would fetch the hint again and hand JS a stale duplicate). Then this delegate only forwards.
+  if (!gSinchPushModuleOwnsDelegate &&
+      ![userInfo[kSocketNotificationSource] isEqualToString:kSocketNotificationSourceValue]) {
+    SinchPushRouteSealedTap(
+        response, userInfo,
+        [response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]], nil);
   }
+#endif
+  if ([self.previousDelegate respondsToSelector:_cmd] &&
+      SinchPushDeliverCurrentNotification(response.notification, ^{
+    [self.previousDelegate userNotificationCenter:center
+                    didReceiveNotificationResponse:response
+                             withCompletionHandler:completionHandler];
+  })) { return; }
   completionHandler();
 }
 
@@ -262,15 +364,20 @@ RCT_EXPORT_MODULE()
         notificationCenter.delegate = self;
       }
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+      gSinchPushModuleOwnsDelegate = YES;
       [SinchPushSocket sharedInstance].delegate = self;
 #endif
     });
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+    // E2EE: the socket client opens sealed messages through this; it must be attached before any client exists.
+    [SinchPushE2ee install];
     // Reconnect to the report uploads' background sessions now, not only when iOS relaunches
     // the app for one (it does not for a force-quit app): their results are delivered to the
     // sessions once they exist in this process. Off the main queue - it reads the App Group.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       [SinchPushReports resumeSessions];
+      // The sealed pushes the extension could not open become type-700 reports of the outbox (K13).
+      [SinchPushE2ee replayExtensionFailures];
     });
 #endif
   }
@@ -296,6 +403,7 @@ RCT_EXPORT_MODULE()
   [[SinchPushSocket sharedInstance] stop];
   // S7: the next JS buffers taps until it says its OTP listener is ready.
   [SinchPushLaunchOtpHint.shared jsGone];
+  [SinchPushLaunchTaps.shared jsGone];
 #endif
 }
 
@@ -321,6 +429,19 @@ RCT_EXPORT_MODULE()
  */
 - (void)addListener:(NSString *)eventName {
   [super addListener:eventName];
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if ([eventName isEqualToString:kEventPushReceived]) {
+    // R1: JS's push listener exists now. The taps kept until here (a cold-start tap on a sealed push, or one while no
+    // listener existed) are emitted, oldest first; from now on a tap is emitted at once.
+    // The block is also the sink of every later hand-off without an emit of its own (a tapped hint's fetch that ends later),
+    // so it holds the module weakly; `jsGone` drops it.
+    __weak SinchPush *weakSelf = self;
+    [SinchPushE2ee markLaunchTapsReady:^(NSDictionary *message) {
+      [weakSelf sendEventWithName:kEventPushReceived body:message];
+    }];
+    return;
+  }
+#endif
   if (![eventName isEqualToString:kEventBackgroundWake]) {
     return;
   }
@@ -337,6 +458,9 @@ RCT_EXPORT_MODULE()
 
 - (void)stopObserving {
   _hasListeners = NO;
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [SinchPushLaunchTaps.shared jsGone];  // R1: with no listener a tap is kept again.
+#endif
   SinchPushRunOnMain(^{
     if (gWakeListener == self) {
       gWakeListener = nil;
@@ -491,7 +615,7 @@ RCT_EXPORT_METHOD(getPushSocketState:(RCTPromiseResolveBlock)resolve
 RCT_EXPORT_METHOD(getPendingPushMessages:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject) {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
-  resolve([[SinchPushSocket sharedInstance] pendingMessages]);
+  [SinchPushE2ee withPendingMessages:^(NSArray *messages) { resolve(messages); }];
 #else
   resolve(@[]);
 #endif
@@ -537,6 +661,7 @@ RCT_EXPORT_METHOD(setSocketHandlerRegistered:(BOOL)registered
 RCT_EXPORT_METHOD(getReportOutbox:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject) {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [SinchPushE2ee replayExtensionFailures];
   NSArray<NSDictionary *> *entries = (NSArray<NSDictionary *> *)[[SinchPushSocket sharedInstance] reportOutboxEntries];
   NSArray<NSDictionary *> *sent = [SinchPushReports sentReportsFrom:entries];
   if (sent.count > 0) {
@@ -570,6 +695,107 @@ RCT_EXPORT_METHOD(clearReportOutbox:(RCTPromiseResolveBlock)resolve
   resolve(nil);
 }
 
+#pragma mark - E2EE (docs/e2ee-native-contract.md section 5; none of these returns a private key)
+
+/** iOS: the host's Notification Service Extension can open a sealed push (`ios.e2eeExtension`). Persisted. */
+RCT_EXPORT_METHOD(configureE2ee:(BOOL)extensionConfigured
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if (![SinchPushE2ee applyExtensionConfiguration:extensionConfigured]) {
+    reject(@"E_E2EE_CONFIGURE", @"Could not update the extension's shared authorization", nil);
+    return;
+  }
+#endif
+  resolve(nil);
+}
+
+/**
+ * iOS: the host opts in to E2EE without a Notification Service Extension (`ios.e2eeWithoutExtension`, H19). Persisted, then
+ * the mode is applied: the key moves with a mode switch, and the notification centre is swept (not in a background launch).
+ * The extension mode (`configureE2ee`) wins when both are set.
+ */
+RCT_EXPORT_METHOD(configureE2eeWithoutExtension:(BOOL)enabled
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if (![SinchPushE2ee applyWithoutExtensionConfiguration:enabled]) {
+    reject(@"E_E2EE_CONFIGURE", @"Could not change app-only E2EE authorization", nil);
+    return;
+  }
+#endif
+  resolve(nil);
+}
+
+/** Binds the JWT `appId` (byte-exact) and the user; another user wipes every key. */
+RCT_EXPORT_METHOD(bindE2eeIdentity:(NSString *)appId
+                  userId:(NSString *)userId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if (![SinchPushE2ee bindIdentityWithAppId:appId userId:userId]) {
+    reject(@"E_E2EE_BIND", @"Could not bind the E2EE identity", nil);
+    return;
+  }
+#endif
+  resolve(nil);
+}
+
+/** `{publicKey (base64), keyId, createdAtSeconds}`, `{withdraw: true}` or null. */
+RCT_EXPORT_METHOD(getE2eeKey:(NSString *)appId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  resolve([SinchPushE2ee keyWithAppId:appId]);
+#else
+  resolve(nil);
+#endif
+}
+
+/** After the Subscribe that carried `keyId` succeeded: pending becomes current. */
+RCT_EXPORT_METHOD(confirmE2eeKey:(NSString *)keyId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [SinchPushE2ee confirmKey:keyId];
+#endif
+  resolve(nil);
+}
+
+/** After the withdraw Subscribe succeeded: wipes the keys, the seen set and the ledger. */
+RCT_EXPORT_METHOD(confirmE2eeWithdraw:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if (![SinchPushE2ee retireKeysWithdrawing:YES]) {
+    reject(@"E_E2EE_WITHDRAW", @"Could not delete the retired E2EE keys", nil);
+    return;
+  }
+#endif
+  resolve(nil);
+}
+
+/** Logout: wipes everything E2EE holds. Never arms or sends a withdraw. */
+RCT_EXPORT_METHOD(clearE2eeKeys:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if (![SinchPushE2ee retireKeysWithdrawing:NO]) {
+    reject(@"E_E2EE_CLEAR", @"Could not delete the retired E2EE keys", nil);
+    return;
+  }
+#endif
+  resolve(nil);
+}
+
+/** Once: native met an envelope it holds no key for (at most one flag an hour). */
+RCT_EXPORT_METHOD(consumeE2eeResubscribe:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  resolve(@([SinchPushE2ee consumeResubscribe]));
+#else
+  resolve(@NO);
+#endif
+}
+
 /**
  * iOS only. The App Group the Notification Service Extension shares with the app
  * (`ios.appGroup` of `initialize`), or null for none. Persisted natively so a
@@ -580,7 +806,10 @@ RCT_EXPORT_METHOD(configureSharedReports:(NSString *_Nullable)appGroup
                   reject:(RCTPromiseRejectBlock)reject) {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
   // Also reconnects to the background sessions (see +resumeSessions).
-  [SinchPushReports configureWithAppGroup:appGroup];
+  if (![SinchPushReports applyGroupConfiguration:appGroup]) {
+    reject(@"E_E2EE_CONFIGURE", @"Could not retire the previous App Group's E2EE authorization", nil);
+    return;
+  }
 #endif
   resolve(nil);
 }
@@ -718,7 +947,7 @@ RCT_EXPORT_METHOD(dismissOtpNotification:(NSString *)requestId
 RCT_EXPORT_METHOD(consumeLaunchOtpHint:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject) {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
-  [SinchPushLaunchOtpHint.shared consumeAfterMainQueueSetup:^(NSString *pending) {
+  [SinchPushE2ee consumeLaunchOtpHint:^(NSString *pending) {
     resolve(pending ?: [NSNull null]);
   }];
 #else
@@ -936,6 +1165,21 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
   BOOL isPushTrigger = [notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
   NSDictionary *userInfo = notification.request.content.userInfo;
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if ([SinchPushE2ee isRetiredDelivery:(userInfo ?: @{}) isRemote:isPushTrigger]) {
+    completionHandler(UNNotificationPresentationOptionNone);
+    return;
+  }
+  // F3: the silent replacement of an APNs notification (the decrypted content of a hint) is a local request this SDK
+  // posted itself, and the system asks about it in the foreground like about any other. It only updates the entry in
+  // the notification centre: the list, no banner, no sound, no JS event, no previous delegate.
+  if ([[SinchPushSocket sharedInstance] isE2eeReplacementWithUserInfo:(userInfo ?: @{}) isRemote:isPushTrigger]) {
+    if (@available(iOS 14.0, *)) {
+      SinchPushPresentCurrentNotification(notification, UNNotificationPresentationOptionList, completionHandler);
+    } else {
+      completionHandler(UNNotificationPresentationOptionNone);
+    }
+    return;
+  }
   // S2: an OTP payload (valid or rejected) goes only to the OTP intake. It never reaches the generic
   // JS event or the previous delegate (a UNNotification cannot be redacted), and it presents nothing.
   BOOL isOtp = [SinchPushOtpPolicy isOtpPayload:(userInfo ?: @{})];
@@ -948,7 +1192,9 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
   if (isOtp) {
     if (isPushTrigger) {
-      [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:(userInfo ?: @{})];
+      [SinchPushE2ee withCurrentDelivery:(userInfo ?: @{}) isRemote:YES perform:^{
+        [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:(userInfo ?: @{})];
+      }];
     }
     // S6: only a message with the full P1 envelope is treated as OTP (banner suppressed, deduped,
     // reported). An unverified kind=otp message is a hint at most: no dedupe, no report, and the
@@ -978,7 +1224,8 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
     // notification (analytics, badge). Whatever it answers, this copy presents nothing, and the
     // system's handler is called exactly once.
     SEL willPresentSelector = @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
-    if ([_previousNotificationDelegate respondsToSelector:willPresentSelector]) {
+    if ([_previousNotificationDelegate respondsToSelector:willPresentSelector] &&
+        SinchPushDeliverCurrentNotification(notification, ^{
       __block BOOL completed = NO;
       NSObject *completionGuard = [NSObject new];
       [_previousNotificationDelegate userNotificationCenter:center
@@ -990,17 +1237,56 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
         }
         completionHandler(UNNotificationPresentationOptionNone);
       }];
-      return;
-    }
+    })) { return; }
     completionHandler(UNNotificationPresentationOptionNone);
     return;
   }
 #endif
 
+  // E2EE (R3-4 order): the DELIVERED was queued above on the visible map; only now is a sealed push opened.
+  // A push without `enc` / `fetch` only loses a wire `kid` / `dec`. `enc`, `fetch` and `kid` never reach JS.
+  BOOL e2eeAlreadyEmitted = NO;
+  NSDictionary *emitted = userInfo;
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  NSString *generation = nil;
   if (userInfo && !isSocketNotification) {
-    NSDictionary *message = [self messageDictFromUserInfo:userInfo source:@"apns"];
+    NSDictionary *resolved = [SinchPushE2ee resolve:userInfo fromWillPresent:YES isRemote:isPushTrigger];
+    emitted = resolved[@"userInfo"];
+    generation = resolved[@"generation"];
+    if ([resolved[@"sealed"] boolValue]) {
+      // K1: `duplicate` (the `enc` set, which the extension fills) says only that the banner exists already,
+      // and the system presents the extension's rewritten one. The JS event is decided by `emit`: once per
+      // message id across the extension's push, `willPresent` and `didReceiveRemoteNotification`.
+      e2eeAlreadyEmitted = ![resolved[@"emit"] boolValue];
+      // The OTP branch on the opened map, reusing the decision above (it never decides again).
+      if ([SinchPushOtpPolicy isOtpPayload:emitted]) {
+        if (![SinchPushE2ee withDeliveryGeneration:generation perform:^{
+          if (isPushTrigger) {
+            [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:emitted];
+          }
+          completionHandler([SinchPushOtpPolicy isVerifiedOtp:emitted]
+                                ? UNNotificationPresentationOptionNone
+                                : SinchPushDefaultPresentationOptions());
+        }]) {
+          completionHandler(UNNotificationPresentationOptionNone);
+        }
+        return;
+      }
+    }
+  }
+#endif
+  // K1: a message whose JS event another entry point sent already is not a second JS event; the banner
+  // still shows.
+  if (emitted && !isSocketNotification && !e2eeAlreadyEmitted) {
+    NSDictionary *message = [self messageDictFromUserInfo:emitted source:@"apns"];
     if (_hasListeners) {
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+      [SinchPushE2ee withDeliveryGeneration:generation perform:^{
+        [self sendEventWithName:kEventPushReceived body:message];
+      }];
+#else
       [self sendEventWithName:kEventPushReceived body:message];
+#endif
     }
   }
 
@@ -1009,13 +1295,15 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
 
   // Chain rather than replace: a host delegate that wanted this notification
   // handled its own way still gets to decide.
-  if ([_previousNotificationDelegate respondsToSelector:@selector(userNotificationCenter:willPresentNotification:withCompletionHandler:)]) {
+  if ([_previousNotificationDelegate respondsToSelector:@selector(userNotificationCenter:willPresentNotification:withCompletionHandler:)] &&
+      SinchPushDeliverCurrentNotification(notification, ^{
     [_previousNotificationDelegate userNotificationCenter:center
-                                 willPresentNotification:notification
-                                   withCompletionHandler:completionHandler];
-    return;
-  }
-  completionHandler(options);
+                                  willPresentNotification:notification
+                                    withCompletionHandler:^(UNNotificationPresentationOptions hostOptions) {
+      SinchPushPresentCurrentNotification(notification, hostOptions, completionHandler);
+    }];
+  })) { return; }
+  SinchPushPresentCurrentNotification(notification, options, completionHandler);
 }
 
 // RN-019: the dismiss branch of `sinchpush.socket` is the iOS route to
@@ -1031,6 +1319,10 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
       [response.notification.request.trigger isKindOfClass:[UNPushNotificationTrigger class]];
   NSDictionary *userInfo = response.notification.request.content.userInfo;
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  if ([SinchPushE2ee isRetiredDelivery:(userInfo ?: @{}) isRemote:isPushTrigger]) {
+    completionHandler();
+    return;
+  }
   // S2: an OTP notification is not forwarded to the previous delegate (it cannot be redacted) and
   // is neither a socket default-action event: the SDK completes the response itself. A tap is a hint.
   BOOL isOtp = [SinchPushOtpPolicy isOtpPayload:(userInfo ?: @{})];
@@ -1038,7 +1330,7 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
     if (isPushTrigger &&
         [response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
       // S7: emitted to JS's ready OTP listener, else kept for consumeLaunchOtpHint.
-      SinchPushHandOffOtpTap(userInfo ?: @{});
+      SinchPushHandOffOtpTap(userInfo ?: @{}, isPushTrigger);
     }
     completionHandler();
     return;
@@ -1046,6 +1338,18 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
 #endif
   BOOL isSocketNotification =
       [userInfo[kSocketNotificationSource] isEqualToString:kSocketNotificationSourceValue];
+
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  // H19, E2EE without an extension: a tap on a sealed fallback, or on the replacement the foreground sweep made, always
+  // routes its content to JS: nothing else would (the app was not woken for an alert push, and the sweep routes nothing).
+  // Another mode, a plain push and any other action are the host's own, as before.
+  // The message goes to JS at once when its push listener is ready, else it is kept for the listener (R1, `SinchPushLaunchTaps`).
+  if (!isSocketNotification) {
+    SinchPushRouteSealedTap(response, userInfo, isPushTrigger, ^(NSDictionary *message) {
+      [self sendEventWithName:kEventPushReceived body:message];
+    });
+  }
+#endif
 
   if (isSocketNotification && response.actionIdentifier == UNNotificationDismissActionIdentifier) {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
@@ -1058,18 +1362,27 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
     // The default action is the host's business; routed through the event the
     // host already has a handler for rather than a new one.
     if (_hasListeners) {
-      [self sendEventWithName:kEventPushReceived
-                         body:@{@"source" : kSocketNotificationSourceValue,
-                                @"data" : userInfo ?: @{}}];
+      NSMutableDictionary *data = [userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
+      [data removeObjectForKey:@"sinch.push.env.delivery_generation"];
+      [data removeObjectForKey:@"sinch.push.otp.code"];
+      void (^emit)(void) = ^{
+        [self sendEventWithName:kEventPushReceived
+                           body:@{@"source" : kSocketNotificationSourceValue, @"data" : data}];
+      };
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+      [SinchPushE2ee withCurrentDelivery:(userInfo ?: @{}) isRemote:isPushTrigger perform:emit];
+#else
+      emit();
+#endif
     }
   }
 
-  if ([_previousNotificationDelegate respondsToSelector:@selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)]) {
+  if ([_previousNotificationDelegate respondsToSelector:@selector(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)] &&
+      SinchPushDeliverCurrentNotification(response.notification, ^{
     [_previousNotificationDelegate userNotificationCenter:center
-                              didReceiveNotificationResponse:response
-                                       withCompletionHandler:completionHandler];
-    return;
-  }
+                               didReceiveNotificationResponse:response
+                                        withCompletionHandler:completionHandler];
+  })) { return; }
   completionHandler();
 }
 
@@ -1097,9 +1410,12 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
   // An OTP push that wakes the app (silent or content-available) is a hint for the live module (the
   // facade's delegate). S2: such a payload goes only there: no generic JS or NSNotification event.
   // A copy of the id is for JS to dedupe.
+  if ([SinchPushE2ee isRetiredDelivery:(userInfo ?: @{}) isRemote:YES]) { return; }
   BOOL isOtp = [SinchPushOtpPolicy isOtpPayload:(userInfo ?: @{})];
   if (isOtp) {
-    [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:(userInfo ?: @{})];
+    [SinchPushE2ee withCurrentDelivery:(userInfo ?: @{}) isRemote:YES perform:^{
+      [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:(userInfo ?: @{})];
+    }];
     // S6: an unverified kind=otp message is a hint only: no dedupe mark, no delivery report.
     if (![SinchPushOtpPolicy isVerifiedOtp:(userInfo ?: @{})]) { return; }
   }
@@ -1114,11 +1430,34 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
     return;
   }
   if (isOtp) { return; }
+  // E2EE (R3-4 order): the DELIVERED is queued above on the visible map; now the sealed push is opened.
+  NSDictionary *resolved = [SinchPushE2ee resolve:(userInfo ?: @{}) fromWillPresent:NO];
+  NSString *generation = resolved[@"generation"];
+  if ([resolved[@"sealed"] boolValue]) {
+    userInfo = resolved[@"userInfo"];
+    if ([SinchPushOtpPolicy isOtpPayload:userInfo]) {
+      [SinchPushE2ee withDeliveryGeneration:generation perform:^{
+        [[SinchPushSocket sharedInstance] emitOtpHintWithUserInfo:userInfo];
+      }];
+      return;
+    }
+    // K1: an `enc` the extension opened (so `duplicate`) still reaches JS here: the background push the
+    // extension rewrote arrives with the original payload. Only a message whose event `willPresent` (or an
+    // earlier call) sent already stops: JS events are once per message id; `duplicate` is for banners.
+    if (![resolved[@"emit"] boolValue]) { return; }
+  } else {
+    userInfo = resolved[@"userInfo"];
+  }
 #endif
   NSDictionary *message = [self messageDictFromUserInfo:userInfo source:@"apns"];
-  [[NSNotificationCenter defaultCenter] postNotificationName:kSinchPushMessageNotification
-                                                      object:nil
-                                                    userInfo:message];
+  void (^emit)(void) = ^{
+    [[NSNotificationCenter defaultCenter] postNotificationName:kSinchPushMessageNotification object:nil userInfo:message];
+  };
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  [SinchPushE2ee withDeliveryGeneration:generation perform:emit];
+#else
+  emit();
+#endif
 }
 
 /**
@@ -1161,8 +1500,23 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
   [self didReceiveRemoteNotification:userInfo];
 #endif
 
+  // AO-07b: a push this device could not open (`unknown_kid` / `no_key`) flagged a key re-send. Native re-subscribes on
+  // any wake; here JS owns the Subscribe, so a pending flag wakes JS even when nothing else needs it (a background
+  // upload, a deduped push), where it re-sends the key under the wake's deadline instead of at the next foreground.
+  BOOL resubscribePending = NO;
+#ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  resubscribePending = [SinchPushE2ee consumeResubscribe] && SinchPushTakeResubscribeWake();
+#endif
+
   if (!reportQueued) {
-    completionHandler(UIBackgroundFetchResultNoData);
+    if (resubscribePending) {
+      // Only the re-send flag woke JS: no report was sent, whatever JS answers about its outbox.
+      [self wakeJSWithCompletionHandler:^(__unused UIBackgroundFetchResult result) {
+        completionHandler(UIBackgroundFetchResultNoData);
+      }];
+    } else {
+      completionHandler(UIBackgroundFetchResultNoData);
+    }
     return;
   }
 
@@ -1180,10 +1534,23 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
       switch (result) {
         case SinchPushBackgroundUploadHandedOff:
           NSLog(@"[SinchPush] background wake: reports handed to a background URLSession");
-          done(UIBackgroundFetchResultNewData);
+          if (resubscribePending) {
+            // The reports are already on their way: `newData`, even if JS times out on the re-send.
+            [self wakeJSWithCompletionHandler:^(__unused UIBackgroundFetchResult result) {
+              done(UIBackgroundFetchResultNewData);
+            }];
+          } else {
+            done(UIBackgroundFetchResultNewData);
+          }
           return;
         case SinchPushBackgroundUploadNothingToSend:
-          done(UIBackgroundFetchResultNoData);
+          if (resubscribePending) {
+            [self wakeJSWithCompletionHandler:^(__unused UIBackgroundFetchResult result) {
+              done(UIBackgroundFetchResultNoData);
+            }];
+          } else {
+            done(UIBackgroundFetchResultNoData);
+          }
           return;
         case SinchPushBackgroundUploadUnavailable:
           [self wakeJSWithCompletionHandler:done];
@@ -1241,6 +1608,9 @@ RCT_EXPORT_METHOD(setOtpScreenSecure:(BOOL)secure
 + (BOOL)handleEventsForBackgroundURLSession:(NSString *)identifier
                           completionHandler:(void (^)(void))completionHandler {
 #ifdef SINCH_PUSH_SWIFT_AVAILABLE
+  // A relaunch for the extension's session may come before the module exists: the E2EE hooks (the failure drain when
+  // that session finishes) are set up by `install`, which is idempotent.
+  [SinchPushE2ee install];
   return [SinchPushReports handleEventsForBackgroundURLSession:identifier
                                              completionHandler:completionHandler];
 #else

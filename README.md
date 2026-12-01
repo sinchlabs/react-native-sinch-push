@@ -7,7 +7,7 @@ React Native SDK for **Sinch Push**: register a user identity, capture the APNs 
 - [Features](#features) · [Install](#install) · [Dashboard setup](#dashboard-setup)
 - [iOS setup](#ios-setup) · [Android setup](#android-setup)
 - [Quick start](#quick-start) · [Identity signing](#identity-signing)
-- [Delivery events](#delivery-events) · [API reference](#api-reference)
+- [Delivery events](#delivery-events) · [OTP](#otp-one-time-password-and-approve) · [E2EE](#end-to-end-encrypted-push) · [API reference](#api-reference)
 - [Advanced: the relay](#advanced-the-relay-persistent-websocket) · [Running the example](#running-the-example)
 - [Troubleshooting](#troubleshooting) · [Development](#development) · [License](#license)
 
@@ -19,6 +19,8 @@ React Native SDK for **Sinch Push**: register a user identity, capture the APNs 
 - **Delivery reports from the device**: each push is reported as `DELIVERED` through `SdkService.ReportEvents` (gRPC-web (Connect) over HTTPS), including from the background and from a killed app (iOS wake and Notification Service Extension, Android messaging service). See [Delivery events](#delivery-events).
 - **Notification Service Extension (iOS)**: an optional, React-free pod that reports a push from the extension process.
 - **In-app messages**: pushes carrying a `protobufPayload` are decoded into typed messages (`onInAppMessageHandler`).
+- **OTP and approve requests**: a full-screen `<SinchOtpModal />` or your own handler ([OTP](#otp-one-time-password-and-approve)).
+- **End-to-end encrypted push**: native decryption of sealed content on eligible installations. [E2EE setup](docs/e2ee.md)
 - **Optional relay**: a persistent WebSocket delivery channel, **off by default** ([Advanced](#advanced-the-relay-persistent-websocket)).
 
 ## Install
@@ -281,16 +283,11 @@ class MyMessagingService : FirebaseMessagingService() {
 
 **Known limitation: `@react-native-firebase/messaging`.** RNFirebase ships its own `FirebaseMessagingService`, so it conflicts with the SDK's service and there is no public SDK entry point yet for forwarding from it that also queues `DELIVERED` reports. Apps using RNFirebase messaging get token and foreground handling through forwarding only, without device-side delivery reports.
 
-## Sinch Push OTP
-
-Mount `<SinchOtpModal />` to present code and approval requests in your app. Set `otpAppearance` in
-`initialize` to provide your logo, text, optional illustration and button styles. See [the OTP integration guide](docs/otp.md).
-
 ## Quick start
 
 ```ts
 import { Platform } from 'react-native';
-import SinchPush from '@sinch/react-native-sinch-push';
+import SinchPush, { SinchUnsubscribeError } from '@sinch/react-native-sinch-push';
 
 // Call at app start, outside any screen or login gate: iOS may launch the app in the
 // background for a push, and reports can only be flushed once initialize has run.
@@ -312,11 +309,22 @@ const inAppSub = SinchPush.onInAppMessageHandler((msg) => {
 await SinchPush.setIdentity({ userID: 'user-1234', signedUserID });
 
 // On logout:
-await SinchPush.removeIdentity({ userID: 'user-1234', signedUserID });
+try {
+  await SinchPush.removeIdentity({ userID: 'user-1234', signedUserID });
+} catch (error) {
+  if (!(error instanceof SinchUnsubscribeError)) throw error;
+  // The device is signed out and the SDK will retry the server request.
+}
 tokenSub.remove(); pushSub.remove(); inAppSub.remove();
 ```
 
 `setIdentity` mints the JWT, stores it in the Keychain/Keystore and subscribes the current device token. If the token or device info changes later, the SDK re-subscribes on its own. Use a separate `configID` per platform (each dashboard config is for one provider).
+
+### Signing out
+
+`removeIdentity` signs out on the device, clearing the credential, encryption keys and queued delivery reports. If the server's `Unsubscribe` fails, the call rejects with `SinchUnsubscribeError` and exposes the underlying error as `cause`. Complete your app's local sign-out when you catch this error. The server may continue delivering pushes until it can remove the subscription.
+
+The SDK keeps the failed request in secure storage and retries at app start, on foreground, after `setIdentity` and on a repeated `removeIdentity`. It keeps up to four requests for 30 days and drops them if the server permanently rejects them. Signing in again as the same user discards that user's queued unsubscribe before a fresh subscription.
 
 ## Identity signing
 
@@ -411,20 +419,49 @@ If a native path cannot report (no stored JWT, expired token, offline), the entr
 - `removeIdentity` clears the outbox and the mirrored credential; signing in as a different user clears the previous user's queued reports.
 - Native uploads use the JWT mirrored at `setIdentity` (on Android in no-backup storage, so it is not restored to another device). When that JWT expires, native uploads pause until the next `setIdentity`; queued entries stay in the outbox until then (or until the 72 h TTL).
 
+## OTP (one-time password and approve)
+
+Sinch can push a one-time code or an approve request. The push is only a hint: the SDK fetches the request from the server (nothing secret is in the push or stored on the device) and answers it there. Mount `<SinchOtpModal />` once at the app root and the SDK shows a full-screen screen and sends the answer; or call `setOtpHandler(fn)` and build your own UI with `respondToOtp` (close your UI on the `expired` and `closed` events of `onOtpEvent`). The answer is a fixed value, never the code: `APPROVED`/`CANCELLED` in approve mode, `CONFIRMED`/`CANCELLED` in code mode.
+
+```tsx
+<SinchOtpModal />
+```
+
+OTP needs no Notification Service Extension or App Group. Set `otpAppearance` in the first argument to `initialize` to customize the built-in screen. See [the OTP guide](docs/otp.md) for the appearance fields, delivery behavior and error codes.
+
+### OTP screen security
+
+`<SinchOtpModal />` protects the display using the platform's available controls.
+
+- **Android**: `FLAG_SECURE` is set on the activity window and on the OTP dialog window (the React Native `Modal` is its own window) while the screen is shown, and restored after. An app that already sets `FLAG_SECURE` keeps it. Screenshots, screen recordings, casting and the Recents thumbnail are blank.
+- **iOS**: the modal hides the digits during screen recording, AirPlay and mirroring, and covers the app-switcher snapshot. A screenshot can still capture visible digits.
+- **Your own screen** (`setOtpHandler`): the SDK does not protect it. On Android set `FLAG_SECURE` in your `MainActivity` (or toggle it while your screen is shown):
+
+```kotlin
+override fun onCreate(savedInstanceState: Bundle?) {
+  super.onCreate(savedInstanceState)
+  window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+}
+```
+
+## End-to-end encrypted push
+
+Enable E2EE for your Sinch Push app to send sealed notification content. On iOS 17 and later, opt in with `ios.e2eeExtension` or `ios.e2eeWithoutExtension`. Android supports E2EE from API 23 when the SDK owns Firebase Messaging delivery. Sealed fetch hints require server support for `GetSealedMessage`. [E2EE setup and capabilities](docs/e2ee.md)
+
 ## API reference
 
-All exports are available as named imports and, except the `EVENT_*` constants, on the default export `SinchPush`.
+All exports are available as named imports. SDK methods are also available on the default export `SinchPush`.
 
 | Export | Description |
 | --- | --- |
 | `initialize(config: SinchPushConfig, options?: { deviceTokenStorage?: DeviceTokenStorage }): Promise<void>` | Set up transport, storage, report flushing and token capture. Rejects if `projectID`, `clientID`, `configID` (or the custom URLs for `env: 'custom'`) are missing. |
 | `setIdentity(identity: SignedIdentity): Promise<void>` | Mint a JWT from `{ userID, signedUserID }`, mirror the report credential to native, subscribe the device token. |
-| `removeIdentity(identity: SignedIdentity): Promise<void>` | Unsubscribe (best effort), clear the JWT, outbox, credential and subscribe state. |
+| `removeIdentity(identity: SignedIdentity): Promise<void>` | Unsubscribe, clear the JWT, outbox, keys, credential and subscribe state. If the push API cannot be reached, the device still logs out and the call rejects with `SinchUnsubscribeError`; the SDK keeps the Unsubscribe and retries it on the next start, foreground, `setIdentity` or `removeIdentity`. |
 | `setDeviceToken(token: string): void` | Provide a token from another push provider (overrides the captured one). |
 | `getDeviceToken(): Promise<DeviceToken \| null>` | The latest token `{ token, type: 'apns' \| 'fcm' }`, or `null`. |
 | `registerForToken(): Promise<void>` | iOS: ask for authorization and register with APNs. Android: re-run FCM token capture and the permission request. |
 | `onTokenReceiveHandler(h: (t: DeviceToken) => void): Subscription` | Token issued or refreshed. |
-| `onPushReceiveHandler(h: (m: SinchPushMessage) => void): Subscription` | Push received while JS is running (foreground, or background with JS alive). |
+| `onPushReceiveHandler(h: (m: SinchPushMessage) => void): Subscription` | Push received while JS is running. On iOS, an app-only E2EE notification opened from a tap can also be delivered after a cold launch. |
 | `onInAppMessageHandler(h: (m: InAppMessage) => void): Subscription` | Decoded `protobufPayload`: `text`, `media`, `location`, `choice`, `card`, `carousel`. Ordinary pushes do not reach it. |
 | `getInstallationId(): Promise<string>` | Lowercase UUID of this install, generated once; rejects with `E_INSTALLATION_ID_UNAVAILABLE` if the Keychain/Keystore cannot be used right now. |
 | `getDeviceInfo(): Promise<DeviceInfo>` | `installationId`, `platform`, `osVersion`, `sdkVersion`, `bundleId`, `backgroundService`: what `Subscribe` carries. |
@@ -438,6 +475,7 @@ All exports are available as named imports and, except the `EVENT_*` constants, 
 | `getPendingPushMessages(): Promise<PushSocketMessage[]>` / `clearPendingPushMessages(): Promise<void>` | Relay: buffered messages, including ones received while the app was away. |
 | `displayNotification(title, body, data?): Promise<void>` | Post a local notification. |
 | `reportPushMessageStatus(id, 'displayed' \| 'dismissed'): Promise<void>` | Relay: report a status for a message you surfaced yourself. |
+| `setOtpHandler`, `respondToOtp`, `getPendingOtpRequests`, `onOtpEvent`, `clearOtpTemplateCache`, `<SinchOtpModal />` | OTP: see [docs/otp.md](docs/otp.md). |
 | `sendPushSocketPoll(): void` | No-op, kept for compatibility. |
 | `EVENT_PUSH_RECEIVED`, `EVENT_TOKEN_RECEIVED`, `EVENT_DEVICE_INFO_CHANGED` | Native event names. |
 
@@ -456,6 +494,9 @@ Types: `SinchPushConfig`, `SignedIdentity`, `DeviceToken`, `DeviceTokenType`, `S
 | `enableLogging` | `boolean` | `false` | Kept for compatibility; currently has no effect. |
 | `autoRegisterForToken` | `boolean` | `true` | Call `registerForToken()` from `initialize`. Set `false` to delay the iOS permission prompt and call it yourself. |
 | `ios.appGroup` | `string` | none | iOS only. App Group shared with the Notification Service Extension. Ignored on Android. |
+| `ios.e2eeExtension` | `boolean` | `false` | Opt into E2EE on iOS 17+ with an E2EE-capable Notification Service Extension and App Group. |
+| `ios.e2eeWithoutExtension` | `boolean` | `false` | Opt into E2EE on iOS 17+ with app-only decryption. |
+| `otpAppearance` | `OtpAppearance` | built-in styling | Configure the OTP modal's text, artwork and buttons. |
 | `socket.enabled` | `boolean` | `false` (off) | Persisted relay switch. Omitted keeps the stored value, so an app that enabled the relay in a pre-release build stays on until it passes `false`. On Android without the gradle property `SinchPush_relay=true` the relay is not built in and `isRelayEnabled()` reads `false` even after `true` is passed here. |
 | `socket.customWsUrl` | `string` | region relay | Relay URL. For `env: 'custom'` it is required unless `customPushApiUrl` is a known Sinch push host (the relay is then derived from it). |
 | `socket.allowInsecureWs` | `boolean` | `false` | Allow `ws://` outside `__DEV__`. |

@@ -12,6 +12,7 @@
 
 import { NativeEventEmitter, NativeModules } from 'react-native';
 import type { Spec } from '../NativeSinchPush';
+import { stripSealedKeys } from '../api/e2eeGuard';
 import { decodeJwtClaims } from '../api/jwtClaims';
 import { resolveWsUrl } from '../api/transport';
 import type { SinchPushConfig } from '../types';
@@ -55,11 +56,21 @@ const store = new Map<string, PushSocketMessage>();
 
 // What the native client was last started with (credentials resolved).
 let activeConfig: PushSocketConfig | null = null;
-// What the host asked for, kept so a new JWT can restart the socket with the
-// credentials derived again. Null once the socket was stopped on purpose.
-let requestedConfig: PushSocketConfig | null = null;
-let storedTokenProvider: (() => Promise<string | null>) | null = null;
-let initializedConfig: SinchPushConfig | null = null;
+type SocketContext = {
+  key: string;
+  config: SinchPushConfig;
+  tokenProvider: () => Promise<string | null>;
+};
+
+type SocketRequest = {
+  options: PushSocketConfig;
+  context: SocketContext | null;
+  endpoint: { url: string } | { error: unknown };
+};
+
+// Kept so a new JWT can restart the socket with the same configuration.
+let requestedSocket: SocketRequest | null = null;
+let socketContext: SocketContext | null = null;
 let nativeListenersInstalled = false;
 let nativePollTimer: ReturnType<typeof setInterval> | null = null;
 let lastNativeStateKey = '';
@@ -142,13 +153,21 @@ function ensureNativeListeners(): void {
   });
 }
 
+function sanitizeMessage(message: PushSocketMessage): PushSocketMessage {
+  const metadata = message.metadata ? stripSealedKeys(message.metadata) : message.metadata;
+  return metadata === message.metadata ? message : { ...message, metadata };
+}
+
 function dispatchMessage(message: PushSocketMessage): void {
   if (!message || !message.id) {
     return;
   }
-  store.set(message.id, message);
+  // S8: native strips the sealed-push keys; this drops any that slipped through. A message that
+  // arrives again with the same id (`update: true`, n6) replaces the one in the store.
+  const safe = sanitizeMessage(message);
+  store.set(safe.id, safe);
   for (const handler of messageHandlers) {
-    handler(message);
+    handler(safe);
   }
 }
 
@@ -158,19 +177,21 @@ function dispatchState(state: PushSocketState): void {
   }
 }
 
-/** Called by `initialize` so `startPushSocket` can resolve the relay URL. */
-export function setPushSocketInitConfig(config: SinchPushConfig | null): void {
-  initializedConfig = config;
-}
-
-/**
- * Called by `initialize`: how to read the JWT `setIdentity` stored, which is the
- * `authToken` of a `startPushSocket` that passes none.
- */
-export function setPushSocketTokenProvider(
-  provider: (() => Promise<string | null>) | null
+/** Called by `initialize` with the account and endpoint settings for this provider. */
+export function setPushSocketInitConfig(
+  config: SinchPushConfig,
+  key: string,
+  tokenProvider: () => Promise<string | null>,
 ): void {
-  storedTokenProvider = provider;
+  if (key === socketContext?.key) return;
+  socketContext = { key, config, tokenProvider };
+  // A managed socket belongs to the context it was opened with, including any
+  // explicit relay URL on that request. A new context needs a new request.
+  void runSocketExclusive(async () => {
+    if (requestedSocket && !requestedSocket.options.authToken && requestedSocket.context !== socketContext) {
+      await stopLocked();
+    }
+  });
 }
 
 /**
@@ -202,7 +223,7 @@ function isRelayDisabledError(e: unknown): boolean {
 }
 
 /** The url to connect to: the explicit one, else resolved from `initialize`'s config. */
-function resolveSocketUrl(config: PushSocketConfig): string {
+function resolveSocketUrl(config: PushSocketConfig, initializedConfig?: SinchPushConfig): string {
   if (config.url) {
     return config.url;
   }
@@ -229,12 +250,12 @@ async function relaySwitchState(): Promise<boolean | undefined> {
   }
 }
 
-async function storedToken(): Promise<string | null> {
-  if (!storedTokenProvider) {
+async function storedToken(context: SocketContext | null): Promise<string | null> {
+  if (!context) {
     return null;
   }
   try {
-    return (await storedTokenProvider()) || null;
+    return (await context.tokenProvider()) || null;
   } catch {
     return null;
   }
@@ -252,10 +273,11 @@ async function storedToken(): Promise<string | null> {
  * An expired token (`exp` in the past) is refused here rather than sent to a
  * relay that would refuse it: `E_NOT_AUTHENTICATED`.
  */
-async function resolveCredentials(
-  config: PushSocketConfig
-): Promise<PushSocketConfig> {
-  const authToken = config.authToken || (await storedToken());
+function resolveCredentials(
+  config: PushSocketConfig,
+  authToken: string | null,
+  initProjectId: string | undefined,
+): PushSocketConfig {
   if (!authToken) {
     throw socketError(
       'E_NOT_AUTHENTICATED',
@@ -269,7 +291,6 @@ async function resolveCredentials(
       'the authToken has expired; call setIdentity() again to mint a new one'
     );
   }
-  const initProjectId = initializedConfig?.projectID;
   if (
     !config.projectId &&
     claims?.projectId &&
@@ -322,54 +343,69 @@ async function resolveCredentials(
  * after the start resolved is reported through the state only.
  */
 export function startPushSocket(requested: PushSocketConfig): Promise<void> {
-  return runSocketExclusive(() => startLocked(requested));
+  const options = { ...requested };
+  const context = socketContext;
+  let endpoint: SocketRequest['endpoint'];
+  try {
+    endpoint = { url: resolveSocketUrl(options, context?.config) };
+  } catch (error) {
+    // Defer this error so the native relay switch and credential errors retain priority.
+    endpoint = { error };
+  }
+  return runSocketExclusive(() => startLocked({ options, context, endpoint }));
 }
 
-async function startLocked(requested: PushSocketConfig): Promise<void> {
-  // First, so that an integrator who never opted in is told so rather than that
-  // they are not logged in. Only an explicit `false` refuses: a native module
-  // that cannot answer leaves the decision to its own `startPushSocket`.
-  if (native && (await relaySwitchState()) === false) {
-    // Nothing is running natively (the switch off stopped it), so what JS
-    // still holds from an earlier start - the config with its JWT, the poll -
-    // must go too, or a later setIdentity would restart a socket the host
-    // turned off.
+function requireCurrentContext(request: SocketRequest): void {
+  if (request.context !== socketContext) {
+    throw socketError('E_NOT_AUTHENTICATED', 'SDK configuration changed while starting the socket');
+  }
+}
+
+async function startLocked(request: SocketRequest, refreshedToken?: string): Promise<void> {
+  const { options, context, endpoint } = request;
+  requireCurrentContext(request);
+  // Only an explicit false refuses. If the switch cannot be read, native decides.
+  const enabled = native && await relaySwitchState();
+  requireCurrentContext(request);
+  if (enabled === false) {
     await stopLocked(false);
     throw socketError('E_RELAY_DISABLED', RELAY_OPT_IN_HINT);
   }
-  const config: PushSocketConfig = {
-    ...(await resolveCredentials(requested)),
-    url: resolveSocketUrl(requested),
-  };
+
+  const token = options.authToken || refreshedToken || await storedToken(context);
+  requireCurrentContext(request);
+  const credentials = resolveCredentials(options, token, context?.config.projectID);
+  if ('error' in endpoint) throw endpoint.error;
+  const config = { ...credentials, url: endpoint.url };
   if (!native) {
-    // No JS client to fall back on: the native module owns the socket on every
-    // platform, so an unlinked module is a hard error rather than a silent
-    // "started" that never connects.
     throw new Error('startPushSocket requires the native SinchPush module');
   }
   ensureNativeListeners();
+  requireCurrentContext(request);
   await stopLocked();
-  activeConfig = config;
+  requireCurrentContext(request);
+
   try {
     await native.startPushSocket(nativeConfig(config) as unknown as Object);
   } catch (e) {
-    // Native refused (the relay is off, the foreground service was refused), so
-    // nothing is running: the config must not stay behind as the "current" one
-    // for a socket that does not exist, and the poll must not start.
-    activeConfig = null;
-    // Native's message does not name the opt-in, and on Android it cannot know
-    // about the gradle property: say it here - unless the switch reads `true`,
-    // where the refusal is about something else (e.g. the Android build without
-    // `SinchPush_relay=true`) and native's message is the accurate one.
-    if (isRelayDisabledError(e) && (await relaySwitchState()) !== true) {
-      throw socketError('E_RELAY_DISABLED', RELAY_OPT_IN_HINT);
+    if (context !== socketContext) {
+      await stopLocked();
+      requireCurrentContext(request);
+    }
+    if (isRelayDisabledError(e)) {
+      const enabledNow = await relaySwitchState();
+      requireCurrentContext(request);
+      if (enabledNow !== true) throw socketError('E_RELAY_DISABLED', RELAY_OPT_IN_HINT);
     }
     throw e;
   }
-  requestedConfig = requested;
-  // The display rule runs natively, so it needs to know whether the host
-  // registered an in-app handler *now*, not only at start time.
-  await publishHandlerRegistration();
+  if (context === socketContext) await publishHandlerRegistration();
+  if (context !== socketContext) {
+    await stopLocked();
+    requireCurrentContext(request);
+  }
+  activeConfig = config;
+  requestedSocket = request;
   startNativePolling();
 }
 
@@ -382,21 +418,22 @@ async function startLocked(requested: PushSocketConfig): Promise<void> {
  * left alone. Never rejects.
  */
 export function refreshPushSocketAuth(): Promise<void> {
-  // Queued behind any start / stop in flight and reading the requested config
-  // and the token only when its turn comes, so it acts on the final state.
+  const context = socketContext;
+  // Read the active request in the queue, so this also refreshes a first start
+  // that was still in native when setIdentity completed.
   return runSocketExclusive(async () => {
+    const request = requestedSocket;
+    if (!request || request.options.authToken || request.context !== context || context !== socketContext) return;
     try {
-      const requested = requestedConfig;
-      if (!requested || requested.authToken) {
-        return;
-      }
-      const token = await storedToken();
+      const token = await storedToken(context);
+      if (context !== socketContext) return;
       if (!token) {
         await stopLocked();
       } else if (token !== activeConfig?.authToken) {
-        await startLocked(requested);
+        await startLocked(request, token);
       }
     } catch (e) {
+      if (context !== socketContext) return;
       // eslint-disable-next-line no-console
       console.warn('[sinch] restarting the push socket with the new JWT failed', e);
     }
@@ -475,7 +512,7 @@ export function stopPushSocket(callNative = true): Promise<void> {
 }
 
 async function stopLocked(callNative = true): Promise<void> {
-  requestedConfig = null;
+  requestedSocket = null;
   activeConfig = null;
   stopNativePolling();
   if (callNative && native) {
@@ -513,7 +550,7 @@ export async function getPendingPushMessages(): Promise<PushSocketMessage[]> {
       if (Array.isArray(nativeMessages)) {
         for (const m of nativeMessages) {
           if (m && m.id && !store.has(m.id)) {
-            store.set(m.id, m);
+            store.set(m.id, sanitizeMessage(m));
           }
         }
       }

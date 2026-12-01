@@ -2,12 +2,25 @@ package com.sinchpush.socket
 
 import android.content.Context
 
-/** One provider-push delivery report waiting to be flushed. */
+/**
+ * What a queued report names: message id, subscriber id and event type. The DELIVERED and the
+ * `E2EE_DECRYPT_FAILED` (700) report of one message are two reports.
+ */
+internal typealias ReportKey = Triple<String, String, Int>
+
+/**
+ * One report waiting to be flushed: a provider push's DELIVERED, or (E2EE) the type-700 report of a
+ * sealed push this device could not open. An entry queued before E2EE has no type and reads as
+ * DELIVERED.
+ */
 internal data class ReportOutboxEntry(
     val messageId: String,
     val subscriberId: String,
     val enqueuedAtMs: Long,
-)
+    val eventType: Int = ReportWire.DELIVERED_EVENT_TYPE,
+) {
+    val key: ReportKey get() = Triple(messageId, subscriberId, eventType)
+}
 
 /** Who is flushing: the leases below keep the two from sending the same entry. */
 internal enum class ReportFlusher { NATIVE, JS }
@@ -35,7 +48,7 @@ internal class ReportOutbox(
 
     private class Lease(val owner: ReportFlusher, val expiresAtMs: Long)
 
-    private val leases = HashMap<Pair<String, String>, Lease>()
+    private val leases = HashMap<ReportKey, Lease>()
 
     /**
      * Every key queued in this process, kept after the entry is acknowledged and
@@ -44,30 +57,35 @@ internal class ReportOutbox(
      * `onMessageReceived`), and the second sight must not queue a second report
      * for a delivery already reported.
      */
-    private val handled = BoundedLru<Pair<String, String>, Boolean>(HANDLED_CAPACITY)
+    private val handled = BoundedLru<ReportKey, Boolean>(HANDLED_CAPACITY)
 
     init {
         store.loadReportOutbox().forEach {
             entries.addLast(it)
-            handled.put(it.messageId to it.subscriberId, true)
+            handled.put(it.key, true)
         }
     }
 
     /**
-     * Queues the report for `(messageId, subscriberId)`.
+     * Queues the report for `(messageId, subscriberId, eventType)`.
      *
      * @return the queued entry, or null when the key is already queued or was
      *   queued earlier in this process - a re-enqueue is a no-op and keeps the
      *   original stamp.
      */
     @Synchronized
-    fun enqueue(messageId: String, subscriberId: String): ReportOutboxEntry? {
+    fun enqueue(
+        messageId: String,
+        subscriberId: String,
+        eventType: Int = ReportWire.DELIVERED_EVENT_TYPE,
+    ): ReportOutboxEntry? {
         if (messageId.isEmpty() || subscriberId.isEmpty()) return null
-        val key = messageId to subscriberId
+        if (!ReportWire.isReportableEventType(eventType)) return null
+        val key: ReportKey = Triple(messageId, subscriberId, eventType)
         if (!handled.put(key, true)) return null
-        if (entries.any { it.messageId == messageId && it.subscriberId == subscriberId }) return null
+        if (entries.any { it.key == key }) return null
         if (capacity > 0 && entries.size >= capacity) entries.removeFirst()
-        val entry = ReportOutboxEntry(messageId, subscriberId, clock.nowMs())
+        val entry = ReportOutboxEntry(messageId, subscriberId, clock.nowMs(), eventType)
         entries.addLast(entry)
         // Written through before this returns: the process can die right after an
         // FCM callback, and the store commits this key rather than applying it.
@@ -91,7 +109,7 @@ internal class ReportOutbox(
         val claimed = ArrayList<ReportOutboxEntry>()
         for (entry in entries) {
             if (claimed.size >= max) break
-            val key = entry.messageId to entry.subscriberId
+            val key = entry.key
             val held = leases[key]
             if (held != null && held.owner != owner) continue
             leases[key] = Lease(owner, now + leaseMs)
@@ -102,7 +120,7 @@ internal class ReportOutbox(
 
     /** Ends [owner]'s lease on [keys] without removing them: they go back to whoever asks next. */
     @Synchronized
-    fun release(owner: ReportFlusher, keys: List<Pair<String, String>>) {
+    fun release(owner: ReportFlusher, keys: List<ReportKey>) {
         for (key in keys) {
             if (leases[key]?.owner == owner) leases.remove(key)
         }
@@ -114,12 +132,10 @@ internal class ReportOutbox(
      * same entry cannot remove anything but that entry.
      */
     @Synchronized
-    fun remove(keys: List<Pair<String, String>>) {
+    fun remove(keys: List<ReportKey>) {
         if (keys.isEmpty()) return
         keys.forEach { leases.remove(it) }
-        val dropped = entries.removeAll { entry ->
-            keys.any { it.first == entry.messageId && it.second == entry.subscriberId }
-        }
+        val dropped = entries.removeAll { entry -> entry.key in keys }
         if (dropped) store.saveReportOutbox(entries.toList())
     }
 

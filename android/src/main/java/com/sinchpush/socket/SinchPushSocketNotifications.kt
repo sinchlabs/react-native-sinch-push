@@ -8,8 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.sinchpush.SinchPushNotifications
 
 internal object SinchPushSocketNotifications {
 
@@ -101,6 +101,7 @@ internal object SinchPushSocketNotifications {
         alert: Boolean = true,
         tag: String? = null,
         otpRequestId: String? = null,
+        generation: Long? = null,
     ): Boolean {
         if (!hasPostNotificationsPermission(context)) return false
 
@@ -145,9 +146,7 @@ internal object SinchPushSocketNotifications {
         // runCatching, and its result returned: a NotificationManager that throws
         // means nothing was displayed, which the caller has to know before it
         // reports DISPLAYED.
-        return runCatching {
-            NotificationManagerCompat.from(context).notify(tag, id, builder.build())
-        }.isSuccess
+        return SinchPushNotifications.post(context, tag, id, generation, builder::build)
     }
 
     /**

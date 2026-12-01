@@ -480,6 +480,7 @@ describe('removeIdentity (RN-043)', () => {
       .spyOn(DefaultAuthRepository.prototype, 'createSignedToken')
       .mockImplementation(async (config: any, userId: string, secret: string) => ({
         accessToken: `jwt-${userId}`,
+        sinchIdentity: { kind: 'selfSigned', userId, signedUserId: secret },
         expiresAt: new Date(Date.now() + 3_600_000),
         identityHash: `selfSigned.${userId}.${secret}`,
         clientID: config.clientID,

@@ -102,7 +102,12 @@ final class SocketClient {
   /// When the last alerting notification was posted; nil before the first (SB-63).
   private var lastAlertAtMs: Int64?
   private var tracker: ReportTracker!
+  private let pendingLock = NSLock()
   private var pendingMessages: [SocketMessageEvent] = []
+  /// E2EE (S2): `pendingMessages` (and so what the store persists) holds a sealed message in its **sealed form**
+  /// (the fallback text and the frame's metadata with `enc`, a hint's token moved to a file), never the decrypted
+  /// content. The opened copy is made when the list is read (`currentPendingMessages`), as the native client does.
+  private let e2ee: SocketE2ee?
 
   /// Terminal: `stop()`, `Close(UNAUTHORIZED)`, `Close(BG_RESUMED)`.
   private var stopped = false
@@ -134,8 +139,10 @@ final class SocketClient {
     deliveredNotifications: DeliveredNotificationLookup = NoDeliveredNotifications(),
     seenRegistry: SeenMessageRegistry? = nil,
     onOtpHint: ((String) -> Void)? = nil,
+    e2ee: SocketE2ee? = nil,
     callbacks: Callbacks = Callbacks()
   ) {
+    self.e2ee = e2ee
     self.onOtpHint = onOtpHint
     self.transportFactory = transportFactory
     self.scheduler = scheduler
@@ -273,16 +280,28 @@ final class SocketClient {
   /// The published state (SB-24).
   var currentState: SocketState { state }
 
-  /// Messages JS has not consumed yet, newest first.
+  /// Messages JS has not consumed yet, newest first. A sealed entry is returned opened and stripped (`reopen`: no
+  /// staleness check, no report, no `enc` write); the store itself only ever holds the sealed form (S2).
   var currentPendingMessages: [SocketMessageEvent] {
-    pendingMessages.sorted { $0.receivedAt > $1.receivedAt }
+    let sorted = withPending { $0.sorted { $0.receivedAt > $1.receivedAt } }
+    guard let e2ee else { return sorted }
+    let copies = e2ee.reading(sorted.map { (id: $0.id, metadata: $0.metadata) })
+    return zip(sorted, copies).map { event, copy in copy.map { event.applying($0) } ?? event }
   }
 
   func clearPendingMessages() {
-    scheduler.perform { [weak self] in
-      self?.pendingMessages.removeAll()
-      self?.store.savePendingMessages([])
+    withPending { messages in
+      messages.removeAll()
+      store.savePendingMessages([])
     }
+    e2ee?.retainFetched(only: [])
+  }
+
+  /// The app can retire the list while relay work is on its scheduler.
+  private func withPending<T>(_ work: (inout [SocketMessageEvent]) -> T) -> T {
+    pendingLock.lock()
+    defer { pendingLock.unlock() }
+    return work(&pendingMessages)
   }
 
   // MARK: - Connection
@@ -565,36 +584,95 @@ final class SocketClient {
       status: .delivered)
     flushIfConnected(.all)
 
-    // OTP (`sinch.push.kind=otp`): a hint with the message id for JS, and nothing else. It never
-    // becomes a local notification, so no DISPLAYED either, and it is neither kept in the
-    // pending-message store nor emitted as a socket message (D16). DELIVERED above is unchanged.
-    // This is per message, not the global handler flag: every other message keeps `whenUnhandled`.
-    if SinchPushOtpPolicy.isOtp(metadata) {
-      if let otpMessageId = SinchPushOtpPolicy.messageId(of: metadata) {
-        log("otp message \(messageId): hint")
-        onOtpHint?(otpMessageId)
-      }
-      return
-    }
-
-    let event = SocketMessageEvent(
+    // E2EE (R2, R3-4 order): the DELIVERED is out; only now is a sealed push opened. A push with neither `enc`
+    // nor `fetch` is not sealed (S7) and only loses a wire `kid` / `dec` (N3).
+    let sealedFrame = SocketMessageEvent(
       pooled: pooled, ackToken: ackToken, receivedAt: scheduler.nowMs())
-    pendingMessages.append(event)
-    if pendingMessages.count > SocketClient.pendingMessageCapacity {
-      let dropped = pendingMessages.removeFirst()
-      log("pending message store full; dropped \(dropped.id)")
+    var event = sealedFrame
+    var sealed = false
+    var effective = metadata
+    var suppressPresentation = false
+    var hintToken: String?
+    var opened = false
+    let deliveryGeneration = e2ee?.deliveryGeneration
+    var failureCode: String?
+    if let e2ee, e2ee.isSealed(metadata) {
+      sealed = true
+      switch e2ee.openRelay(messageId: messageId, metadata: metadata, generation: deliveryGeneration) {
+      case .plain:
+        event.metadata = metadata.filter { !SocketMessageEvent.sealedKeys.contains($0.key) }
+      case .opened(let copy, let duplicate):
+        opened = true
+        event = event.applying(copy)
+        // F8: a copy of an envelope already shown suppresses only the local post; the message still goes on.
+        suppressPresentation = duplicate
+      case .failed(let copy, let code):
+        event = event.applying(copy)
+        failureCode = code
+      case .hint(let copy, let token):
+        event = event.applying(copy)
+        hintToken = token
+      }
+      effective = event.metadata
+    } else if metadata.keys.contains(where: { SocketMessageEvent.sealedKeys.contains($0) }) {
+      effective = metadata.filter { !SocketMessageEvent.sealedKeys.contains($0.key) }
+      event.metadata = effective
     }
-    store.savePendingMessages(pendingMessages)
+    let otp = SinchPushOtpPolicy.isOtp(effective)
+    // Keep the frame sealed in UserDefaults, and persist the hint's bearer separately.
+    var stored = sealed ? sealedFrame : event
+    if !otp, let e2ee, sealed {
+      stored.metadata = e2ee.forStorage(messageId: messageId, metadata: metadata, generation: deliveryGeneration)
+    }
+    var received = false
+    let publish = {
+      if let failureCode {
+        self.tracker.queue(
+          messageId: messageId, sinchMessageId: pooled.sinchMessageID, status: .failed, reason: "e2ee:\(failureCode)")
+        self.flushIfConnected(.all)
+      }
+      if otp {
+        // OTP is only a hint, with no pending message, generic event or local notification.
+        if let messageId = SinchPushOtpPolicy.messageId(of: effective) { self.onOtpHint?(messageId) }
+        return
+      }
+      let evicted = self.withPending { messages -> (SocketMessageEvent, Set<String>)? in
+        messages.append(stored)
+        let dropped = messages.count > SocketClient.pendingMessageCapacity ? messages.removeFirst() : nil
+        self.store.savePendingMessages(messages)
+        return dropped.map { ($0, Set(messages.map(\.id))) }
+      }
+      if let (dropped, ids) = evicted {
+        self.e2ee?.retainFetched(only: ids)
+        self.log("pending message store full; dropped \(dropped.id)")
+      }
+      self.callbacks.onMessage?(event)
+      received = true
+    }
+    if let e2ee, sealed && (opened || deliveryGeneration != nil) {
+      e2ee.commitDelivery(generation: deliveryGeneration, publish)
+    } else {
+      publish()
+    }
+    guard received else { return }
 
-    callbacks.onMessage?(event)
+    // R3-2: a hint showed its fallback above; its fetch result updates the same message.
+    defer {
+      if hintToken != nil {
+        startHintFetch(messageId: messageId, sinchMessageId: pooled.sinchMessageID, metadata: metadata,
+                       generation: deliveryGeneration)
+      }
+    }
 
     // RN-031 display rule, then DISPLAYED once the post is accepted.
-    guard shouldDisplayNotification else { return }
+    guard !suppressPresentation, shouldDisplayNotification else { return }
     // SB-65: a copy APNs already put on screen (delivered while the app was in
     // the background, so never seen in-process) is not posted a second time.
     let epoch = sessionEpoch
-    deliveredNotifications.isDelivered(identifier: messageId) { [weak self] delivered in
+    let shown = opened ? event.forNotification(generation: deliveryGeneration) : event
+    deliveredNotifications.deliveredNotification(forMessageId: messageId) { [weak self] notification in
       guard let self else { return }
+      let delivered = notification != nil
       // The lookup answers on the system's queue; everything below touches
       // client state, so it goes back through the scheduler.
       self.scheduler.perform {
@@ -606,7 +684,88 @@ final class SocketClient {
           self.log("message \(messageId) is already in the notification centre; not posting")
           return
         }
-        self.post(event, pooled: pooled)
+        if opened, let e2ee = self.e2ee {
+          e2ee.commitDelivery(generation: deliveryGeneration) { self.post(shown, pooled: pooled) }
+        } else {
+          self.post(shown, pooled: pooled)
+        }
+      }
+    }
+  }
+
+  /// A hint's fetch runs on the E2EE fetch executor (B1); the result hops back through the scheduler and is checked
+  /// against the identity epoch captured here (S6, R3-1), never the socket's `sessionEpoch`: a reconnect must
+  /// not drop a good fetch, and a user change must drop it silently. Success is an **update** of the same
+  /// message id (n6); a failure leaves the fallback and reports `FAILED e2ee:<code>` once (the tracker keeps one
+  /// `FAILED` per message). A retryable failure is fetched again by the foreground retry (R10, R11).
+  private func startHintFetch(
+    messageId: String, sinchMessageId: String, metadata: [String: String], generation: String?
+  ) {
+    guard let e2ee else { return }
+    let epoch = e2ee.identityEpoch
+    e2ee.fetchRelayHint(messageId: messageId, metadata: metadata, generation: generation) { [weak self] result in
+      self?.scheduler.perform {
+        guard let self, e2ee.identityEpoch == epoch, e2ee.deliveryGeneration == generation else { return }
+        self.applyFetched(result, id: messageId, sinchMessageId: sinchMessageId, identityEpoch: epoch,
+                          generation: generation, e2ee: e2ee)
+      }
+    }
+  }
+
+  private func applyFetched(
+    _ result: SocketE2eeFetchResult, id: String, sinchMessageId: String, identityEpoch: Int,
+    generation: String?, e2ee: SocketE2ee
+  ) {
+    var notificationEvent: SocketMessageEvent?
+    e2ee.commitDelivery(generation: generation) {
+      switch result {
+      case .opened(let copy, let duplicate):
+        let otp = SinchPushOtpPolicy.isOtp(copy.metadata)
+        var remaining: Set<String>?
+        let stored = withPending { messages -> SocketMessageEvent? in
+          guard let index = messages.firstIndex(where: { $0.id == id }) else { return nil }
+          if otp {
+            messages[index].metadata = messages[index].metadata.filter {
+              !SocketMessageEvent.sealedKeys.contains($0.key)
+            }
+            remaining = Set(messages.map(\.id)).subtracting([id])
+            store.savePendingMessages(messages)
+          }
+          return messages[index]
+        }
+        guard let stored else { return }
+        if otp {
+          if let remaining { e2ee.retainFetched(only: remaining) }
+          if SinchPushOtpPolicy.isVerifiedOtp(copy.metadata), let otpMessageId = SinchPushOtpPolicy.messageId(of: copy.metadata) {
+            onOtpHint?(otpMessageId)
+          }
+          return
+        }
+        var updated = stored.applying(copy)
+        updated.update = true
+        callbacks.onMessage?(updated)
+        if !duplicate, shouldDisplayNotification { notificationEvent = updated.forNotification(generation: generation) }
+      case .failed(let code):
+        guard withPending({ $0.contains { $0.id == id } }) else { return }
+        tracker.queue(
+          messageId: id, sinchMessageId: sinchMessageId, status: .failed, reason: "e2ee:\(code)")
+        flushIfConnected(.all)
+      case .cancelled:
+        break
+      }
+    }
+    guard let notificationEvent else { return }
+    // Replace the fallback silently, only if it's still delivered, and under its own identifier.
+    deliveredNotifications.deliveredNotification(forMessageId: id) { [weak self] notification in
+      self?.scheduler.perform {
+        guard let self, let notification, e2ee.identityEpoch == identityEpoch else { return }
+        e2ee.commitDelivery(generation: generation) {
+          if notification.isSocketPosted {
+            self.presenter.post(notificationEvent, alerting: false) { _ in }
+          } else {
+            self.presenter.post(notificationEvent, alerting: false, replacing: notification) { _ in }
+          }
+        }
       }
     }
   }
@@ -687,14 +846,15 @@ final class SocketClient {
   }
 
   private func markShown(messageId: String) {
-    if let index = pendingMessages.firstIndex(where: { $0.id == messageId }) {
-      pendingMessages[index].shown = true
-      store.savePendingMessages(pendingMessages)
+    withPending { messages in
+      guard let index = messages.firstIndex(where: { $0.id == messageId }) else { return }
+      messages[index].shown = true
+      store.savePendingMessages(messages)
     }
   }
 
   private func sinchMessageId(for messageId: String) -> String {
-    pendingMessages.first(where: { $0.id == messageId })?.sinchMessageId
+    withPending { $0.first(where: { $0.id == messageId })?.sinchMessageId }
       ?? tracker.sinchMessageId(for: messageId)
       ?? ""
   }
@@ -982,7 +1142,7 @@ final class SocketClient {
     didLoadPersistedState = true
     lastSeenMessageID = store.loadLastSeenMessageID()
     lastSeenEnqueuedAtMs = store.loadLastSeenEnqueuedAtMs()
-    pendingMessages = store.loadPendingMessages()
+    withPending { $0 = store.loadPendingMessages() }
     if configuration == nil, let persisted = store.loadConfiguration(),
       let token = tokenStore.loadToken()
     {

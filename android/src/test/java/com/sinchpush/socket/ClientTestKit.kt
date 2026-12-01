@@ -135,12 +135,17 @@ internal class FakeNotifications(var posts: Boolean = true) : NotificationPresen
     /** Runs inside `show`, before it answers - for asserting what had already happened (SB-62). */
     var onShow: ((SinchPushSocketStore.SocketMessage) -> Unit)? = null
 
+    /** What [isOnScreen] answers (R6): a late result re-posts the notification only while the fallback is up. */
+    var onScreen: Boolean = true
+
     override fun show(message: SinchPushSocketStore.SocketMessage, alert: Boolean): Boolean {
         shown.add(message)
         shownAlerting.add(alert)
         onShow?.invoke(message)
         return posts
     }
+
+    override fun isOnScreen(messageId: String): Boolean = onScreen
 }
 
 internal fun testConfig(
@@ -207,6 +212,11 @@ internal class Harness(
     val environment: FakeDeviceEnvironment = FakeDeviceEnvironment(),
     seen: SeenSet? = null,
     val otpHint: (String) -> Unit = {},
+    e2ee: com.sinchpush.e2ee.E2eeSupport? = null,
+    /** The client a late E2EE result goes to; `null`: this harness's own client. */
+    currentClient: (() -> SinchPushSocketClient?)? = null,
+    /** H12: the "JS event emitted" set shared with a test's FCM handler; `null`: a private one. */
+    emitted: EmittedEvents? = null,
 ) {
     val clock = FakeClock()
     val scheduler = FakeScheduler(clock)
@@ -234,6 +244,9 @@ internal class Harness(
             deviceInfo = SystemDeviceInfoProvider(environment, logger),
             appVisible = AppVisibility { appVisible },
             otpHint = otpHint,
+            e2ee = e2ee,
+            currentClient = currentClient,
+            emitted = emitted,
         ),
     ).apply {
         setListener(object : SinchPushSocketClient.Listener {

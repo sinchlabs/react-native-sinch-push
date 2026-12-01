@@ -89,7 +89,7 @@ class ReportOutboxTest {
         outbox.enqueue("m2", "s-1")
         outbox.enqueue("m2", "s-2")
 
-        outbox.remove(listOf("m1" to "s-1", "m2" to "s-2"))
+        outbox.remove(listOf(Triple("m1", "s-1", 300), Triple("m2", "s-2", 300)))
 
         assertEquals(listOf("m2"), outbox.snapshot().map { it.messageId })
         assertEquals(listOf("s-1"), outbox.snapshot().map { it.subscriberId })

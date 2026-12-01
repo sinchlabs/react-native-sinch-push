@@ -358,6 +358,32 @@ internal object SinchPushSocketController {
     fun isActive(): Boolean = client != null
 
     /**
+     * A foreground retry fetched the envelope of the stored hint [messageId]: the current client replaces the stored
+     * message in place and tells the listener and the notification (R3-2, n6). Without a client (the relay is stopped)
+     * the stored message is still replaced, while the identity epoch matches: the `enc` is in the set already and no
+     * retry entry is left, so dropping it would keep the fallback for good (R3). Only the listener and the notification
+     * need the live client. Dropped when the message is no longer stored.
+     */
+    internal fun applyLateFetch(messageId: String, outcome: com.sinchpush.e2ee.HintOutcome, identityEpoch: Long) {
+        val stored = SinchPushSocketStore.storedMessage(messageId) ?: return
+        val owner = client
+        if (owner != null) {
+            owner.postFetchResult(stored, outcome, identityEpoch)
+        } else {
+            // The check and the write are one step under the epoch lock, so a logout cannot slip in between and have
+            // its wipe followed by this write.
+            synchronized(com.sinchpush.e2ee.IdentityEpoch.lock) {
+                if (com.sinchpush.e2ee.IdentityEpoch.isCurrent(identityEpoch)) {
+                    SinchPushSocketStore.replaceWithFetched(stored, outcome)
+                }
+            }
+        }
+    }
+
+    /** The client alive now, or `null` when the relay is stopped: where a late E2EE fetch result is delivered. */
+    internal fun currentClient(): SinchPushSocketClient? = client
+
+    /**
      * The host entry point behind `reportPushMessageStatus`.
      *
      * `DISPLAYED` / `DISMISSED` are reported once per `(message_id, status)` by

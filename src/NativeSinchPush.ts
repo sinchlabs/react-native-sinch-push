@@ -66,12 +66,21 @@ export interface Spec extends TurboModule {
       messageId: string;
       subscriberId: string;
       enqueuedAt: number;
+      /**
+       * The `PushEventType` to report: 300 (DELIVERED) when absent (an entry queued before E2EE),
+       * 700 (E2EE_DECRYPT_FAILED) for a sealed push the device could not open.
+       */
+      eventType?: number;
     }>
   >;
 
-  /** Drops the named entries from the queue; the rest keep their place. */
+  /**
+   * Drops the named entries from the queue; the rest keep their place. An entry is named by
+   * message id, subscriber id and event type (absent = 300): the DELIVERED and the type-700
+   * report of one message are two entries.
+   */
   removeReportOutboxEntries(
-    entries: ReadonlyArray<{ messageId: string; subscriberId: string }>,
+    entries: ReadonlyArray<{ messageId: string; subscriberId: string; eventType?: number }>,
   ): Promise<void>;
 
   /** Drops every queued entry. */
@@ -144,6 +153,66 @@ export interface Spec extends TurboModule {
    * activity or view.
    */
   setOtpScreenSecure(secure: boolean, viewTag: number): Promise<boolean>;
+
+  // --- E2EE (docs/e2ee-native-contract.md section 5). Decryption is native only. None of these
+  // returns a private key, an envelope or a fetch token. ---
+
+  /**
+   * iOS: whether the host's Notification Service Extension can open a sealed push
+   * (`ios.e2eeExtension` of `initialize`). K8 (capability to decrypt in the background): without
+   * it this install registers no key. Persisted natively. A no-op on Android, where the capability
+   * is the build (`SinchPush_firebaseMessaging` is not `none`) and the API level (23+).
+   */
+  configureE2ee(extensionConfigured: boolean): Promise<void>;
+
+  /**
+   * iOS: the host opts in to E2EE **without** a Notification Service Extension (`ios.e2eeWithoutExtension` of
+   * `initialize`). The install registers a key that lives in the app's own container (no App Group, no extension), and the
+   * app opens a sealed push itself: on a tap, in the background wakes it gets and at every foreground, when it also
+   * replaces the fallback notifications still in the notification centre with the real text. Persisted natively; the
+   * extension mode (`configureE2ee`) wins when both are set. A no-op on Android, which has no notification service
+   * extension: its capability is the build and the API level.
+   */
+  configureE2eeWithoutExtension(enabled: boolean): Promise<void>;
+
+  /**
+   * `setIdentity` / app start: binds the JWT `appId` claim (byte-exact) and the user. A different
+   * user than the stored keys belong to wipes every key, the seen set, the fetch ledger and the
+   * pending sealed copies, and bumps the identity epoch.
+   */
+  bindE2eeIdentity(appId: string, userId: string): Promise<void>;
+
+  /**
+   * The key to put in `Subscribe`: `{ publicKey, keyId, createdAtSeconds }` (`publicKey` is base64
+   * of the 32 key bytes; the pending key if one exists, else the current key, rotated after 30 days from its
+   * registration), `{ withdraw: true }` (the install lost the capability after it registered a key:
+   * send an empty `public_key`), or `null` (this install registers no key). Never the private key.
+   */
+  getE2eeKey(appId: string): Promise<Object | null>;
+
+  /**
+   * After the Subscribe that carried `keyId` succeeded: pending becomes current. It also ends a pending
+   * re-send request (`consumeE2eeResubscribe`).
+   */
+  confirmE2eeKey(keyId: string): Promise<void>;
+
+  /**
+   * After the withdraw Subscribe succeeded: wipes the keys, the seen set and the ledger, and ends a pending
+   * re-send request. A withdraw native owes is offered by `getE2eeKey` until this is called, even if the
+   * capability came back meanwhile.
+   */
+  confirmE2eeWithdraw(): Promise<void>;
+
+  /** Logout (`removeIdentity`): wipes everything E2EE holds. Never arms or sends a withdraw. */
+  clearE2eeKeys(): Promise<void>;
+
+  /**
+   * A read: whether native met an envelope it holds no key for (`unknown_kid` / `no_key`, armed at most once
+   * an hour) and no Subscribe has answered it yet. JS re-sends the Subscribe with the current key then. It does
+   * not clear the request: `confirmE2eeKey` / `confirmE2eeWithdraw` do, once their Subscribe succeeded, so a
+   * Subscribe that fails is asked for again. (The name predates this: it used to take the flag.)
+   */
+  consumeE2eeResubscribe(): Promise<boolean>;
 
   addListener(eventName: string): void;
 

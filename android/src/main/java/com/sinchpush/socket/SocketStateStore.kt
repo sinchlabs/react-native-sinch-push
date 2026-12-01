@@ -218,7 +218,10 @@ internal class SharedPreferencesSocketStateStore(context: Context) : SocketState
 
     private fun encodeReportOutbox(entries: List<ReportOutboxEntry>): String =
         entries.joinToString(RECORD_SEP) { entry ->
-            listOf(entry.messageId, entry.subscriberId, entry.enqueuedAtMs.toString())
+            // A DELIVERED record keeps the three fields it always had (an older build still reads it); any
+            // other event type adds a fourth. A record with three fields reads as DELIVERED.
+            val fields = listOf(entry.messageId, entry.subscriberId, entry.enqueuedAtMs.toString())
+            (if (entry.eventType == ReportWire.DELIVERED_EVENT_TYPE) fields else fields + entry.eventType.toString())
                 .joinToString(FIELD_SEP)
         }
 
@@ -230,7 +233,9 @@ internal class SharedPreferencesSocketStateStore(context: Context) : SocketState
             val fields = record.split(FIELD_SEP)
             if (fields.size < 3) return@mapNotNull null
             if (fields[0].isEmpty()) return@mapNotNull null
-            ReportOutboxEntry(fields[0], fields[1], fields[2].toLongOrNull() ?: 0L)
+            val eventType = fields.getOrNull(3)?.toIntOrNull()?.takeIf { ReportWire.isReportableEventType(it) }
+                ?: ReportWire.DELIVERED_EVENT_TYPE
+            ReportOutboxEntry(fields[0], fields[1], fields[2].toLongOrNull() ?: 0L, eventType)
         }
     }
 

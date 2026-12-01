@@ -380,6 +380,25 @@ final class ReportCenterTests: XCTestCase {
     center.setSession(SharedReportSession(accessToken: jwt(["uuid": "u"]), reportBaseURL: base))
   }
 
+  /// P9: an extension failure waits until its DELIVERED is sent, being sent, or left to the app as a retry.
+  func testADeliveryIsAccountedForWhenTheExtensionSentItIsSendingItOrLeftItToTheApp() {
+    let dir = makeDirectory()
+    let c = center(directory: dir)
+    let markers = ReportMarkerStore(directory: dir, now: clock.callAsFunction)
+    XCTAssertFalse(c.deliveryAccounted(messageId: "m1", subscriberId: "s1"), "nothing knows it yet")
+
+    markers.markSent([entry(1).key])
+    XCTAssertTrue(c.deliveryAccounted(messageId: "m1", subscriberId: "s1"))
+
+    markers.markRetry([entry(2).key], entries: [entry(2)])
+    XCTAssertTrue(c.deliveryAccounted(messageId: "m2", subscriberId: "s2"), "left to the app as a retry")
+
+    _ = markers.claim([entry(3)])
+    XCTAssertTrue(c.deliveryAccounted(messageId: "m3", subscriberId: "s3"), "in flight in the extension's session")
+    XCTAssertFalse(
+      c.deliveryAccounted(messageId: "m1", subscriberId: "other"), "the key includes the subscriber")
+  }
+
   func testOutboxExcludesWhatTheExtensionSentOrIsSending() {
     let dir = makeDirectory()
     let c = center(directory: dir)
@@ -495,6 +514,34 @@ final class ReportCenterTests: XCTestCase {
     XCTAssertTrue(ReportUploader.isExtensionIdentifier(a))
     XCTAssertTrue(ReportUploader.isExtensionIdentifier("com.sinch.push.reports.nse"))
     XCTAssertFalse(ReportUploader.isExtensionIdentifier("com.sinch.push.reports.app"))
+  }
+
+  /// Native `onExtensionSessionFinished`: when an extension session's upload task ends, its DELIVERED are marked, and the
+  /// app drains the failures the extension left, right then. The app's own session never triggers it.
+  func testAFinishedExtensionUploadTaskDrainsTheExtensionFailuresButTheAppSessionDoesNot() throws {
+    let previous = ReportUploader.onExtensionSessionFinished
+    addTeardownBlock { ReportUploader.onExtensionSessionFinished = previous }
+    var drains = 0
+    ReportUploader.onExtensionSessionFinished = { drains += 1 }
+
+    let dir = makeDirectory()
+    let entries = try JSONEncoder().encode([entry(1)])
+    let description = "{\"entries\":\(String(decoding: entries, as: UTF8.self)),\"bodyFile\":\"b.bin\"}"
+    let urlSession = URLSession(configuration: .ephemeral)
+    defer { urlSession.invalidateAndCancel() }
+    func finish(_ identifier: String) {
+      let uploader = ReportUploader(identifier: identifier, appGroup: nil, directory: dir, now: clock.callAsFunction)
+      let task = urlSession.dataTask(with: URL(string: "https://push.test/report")!)
+      task.taskDescription = description
+      uploader.urlSession(urlSession, task: task, didCompleteWithError: URLError(.notConnectedToInternet))
+    }
+
+    finish(ReportUploader.appIdentifier)
+    XCTAssertEqual(drains, 0)
+    finish(ReportUploader.makeExtensionIdentifier())
+    XCTAssertEqual(drains, 1)
+    // The upload failed: the DELIVERED is left as a retry for the app, which is what lets the drain report the failure.
+    XCTAssertTrue(ReportMarkerStore(directory: dir, now: clock.callAsFunction).retryEntries().contains(entry(1)))
   }
 
   func testResumeSessionsReconnectsToTheAppAndTheListedExtensionSessions() {

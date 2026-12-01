@@ -265,6 +265,45 @@ describe('push socket credentials default to the stored JWT', () => {
       expect(startedWith(t, 1)).toMatchObject({ userId: 'uuid-bob-s2' });
     });
 
+    it('rejects a queued start after initialize replaces its SDK relay context', async () => {
+      const t = load();
+      await t.sdk.initialize(config);
+      await t.sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });
+
+      const held = gate();
+      t.native.stopPushSocket.mockImplementationOnce(async () => held.promise);
+      const stopped = t.sdk.stopPushSocket();
+      const starting = t.sdk.startPushSocket({ url: 'wss://old-relay.example.test/ws' });
+      const result = expect(starting).rejects.toThrow('configuration changed');
+      await t.sdk.initialize({ ...config, projectID: 'project-2' });
+      await t.sdk.setIdentity({ userID: 'bob', signedUserID: 's2' });
+      held.release();
+      await stopped;
+      await result;
+      expect(t.native.startPushSocket).not.toHaveBeenCalled();
+    });
+
+    it('rejects a start whose relay switch check spans an initialize', async () => {
+      const t = load();
+      await t.sdk.initialize(config);
+      await t.sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });
+      const held = gate();
+      const readSwitch = jest.spyOn(t.native, 'isRelayEnabled');
+      readSwitch.mockImplementationOnce(async () => {
+        await held.promise;
+        return true;
+      });
+
+      const starting = t.sdk.startPushSocket({ url: 'wss://old-relay.example.test/ws' });
+      const result = expect(starting).rejects.toThrow('configuration changed');
+      await flush();
+      expect(readSwitch).toHaveBeenCalledTimes(1);
+      await t.sdk.initialize({ ...config, socket: { customWsUrl: 'wss://other.example.test/ws' } });
+      held.release();
+      await result;
+      expect(t.native.startPushSocket).not.toHaveBeenCalled();
+    });
+
     it('does not let a failed start poison the queue', async () => {
       const t = load();
       await t.sdk.initialize(config);
@@ -278,6 +317,132 @@ describe('push socket credentials default to the stored JWT', () => {
   });
 
   describe('a new JWT reaches the native client', () => {
+    it('does not send a new account JWT to the previous account custom relay', async () => {
+      const t = load();
+      await t.sdk.initialize(config);
+      await t.sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });
+      await t.sdk.startPushSocket({ url: 'wss://first-relay.example.test/ws' });
+      t.native.stopPushSocket.mockClear();
+
+      await t.sdk.initialize({ ...config, env: 'us1' });
+      await t.sdk.setIdentity({ userID: 'bob', signedUserID: 's2' });
+      await flush();
+
+      expect(t.native.startPushSocket).toHaveBeenCalledTimes(1);
+      expect(t.native.stopPushSocket).toHaveBeenCalledTimes(1);
+    });
+
+    const customConfig = {
+      ...config,
+      env: 'custom' as const,
+      customPushApiUrl: 'https://push.example.test',
+      customChatApiUrl: 'https://chat-old.example.test',
+      socket: { customWsUrl: 'wss://old.example.test/ws' },
+    };
+
+    it.each([
+      ['relay', { ...customConfig, socket: { customWsUrl: 'wss://new.example.test/ws' } }],
+      ['chat', { ...customConfig, customChatApiUrl: 'https://chat-new.example.test' }],
+    ] as const)('retires the old relay after a same-account %s host change', async (_host, newConfig) => {
+      const t = load();
+      await t.sdk.initialize(customConfig);
+      await t.sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });
+      await t.sdk.startPushSocket({ url: 'wss://explicit-old.example.test/ws' });
+      t.native.stopPushSocket.mockClear();
+
+      await t.sdk.initialize(newConfig);
+      await t.sdk.setIdentity({ userID: 'bob', signedUserID: 's2' });
+      await flush();
+
+      expect(t.native.startPushSocket).toHaveBeenCalledTimes(1);
+      expect(t.native.stopPushSocket).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['scoped', 'legacy'])('restores a committed %s credential for its initialized endpoints', async (format) => {
+      const t = load();
+      await t.sdk.initialize(customConfig);
+      await t.sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });
+      const store: Map<string, string> = require('react-native-keychain')._store;
+      const [service, password] = [...store].find(([name]) => name.startsWith('com.sinch.push.auth.'))!;
+      const auth = JSON.parse(password);
+      if (format === 'legacy') delete auth.credentialScope;
+
+      const restarted = load();
+      require('react-native-keychain')._store.set(service, JSON.stringify(auth));
+      const { DefaultPushRepository } = require('../src/api/pushRepository');
+      const list = jest.spyOn(DefaultPushRepository.prototype, 'listPendingOtpRequests').mockResolvedValue([]);
+      await restarted.sdk.initialize({ ...customConfig, socket: { ...customConfig.socket } });
+      await restarted.sdk.startPushSocket({});
+      await flush();
+
+      expect(startedWith(restarted)).toMatchObject({ authToken: auth.accessToken, url: customConfig.socket.customWsUrl });
+      expect(list).toHaveBeenCalledWith(undefined, auth.accessToken);
+    });
+
+    it.each([true, false])('keeps a superseded JWT out of successor relay and OTP reads (rollback saved: %s)', async (rollbackSaved) => {
+      const t = load();
+      const { DefaultPushRepository } = require('../src/api/pushRepository');
+      const list = jest.spyOn(DefaultPushRepository.prototype, 'listPendingOtpRequests').mockResolvedValue([]);
+      await t.sdk.initialize(customConfig);
+      await flush();
+      const keychain = require('react-native-keychain');
+      const save = keychain.setGenericPassword;
+      let finishWrite!: () => void;
+      const write = new Promise<void>((resolve) => { finishWrite = resolve; });
+      const writing = jest.spyOn(keychain, 'setGenericPassword').mockImplementationOnce(async (...args) => {
+        const saved = await save(...args);
+        await write;
+        return saved;
+      });
+      const reset = keychain.resetGenericPassword;
+      let finishRollback!: () => void;
+      const rollback = new Promise<void>((resolve) => { finishRollback = resolve; });
+      const rollingBack = jest.spyOn(keychain, 'resetGenericPassword').mockImplementationOnce(async (opts) => {
+        await rollback;
+        return rollbackSaved ? reset(opts) : false;
+      });
+
+      const setting = t.sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });
+      const superseded = expect(setting).rejects.toThrow('configuration changed while setting identity');
+      await flush();
+      expect(writing).toHaveBeenCalledTimes(1);
+      const successorConfig = {
+        ...customConfig,
+        customChatApiUrl: 'https://chat-new.example.test',
+        socket: { customWsUrl: 'wss://new.example.test/ws' },
+      };
+      await t.sdk.initialize(successorConfig);
+      const starting = t.sdk.startPushSocket({});
+      const unauthenticated = expect(starting).rejects.toThrow('E_NOT_AUTHENTICATED');
+      await flush();
+      const listsDuringWrite = list.mock.calls.slice();
+
+      finishWrite();
+      await flush();
+      (global as any).__fireSinchPushEvent('SinchPush:onOtpHint', { messageId: 'successor-hint' });
+      await flush();
+      const listsDuringRollback = list.mock.calls.slice();
+      const rollbacks = rollingBack.mock.calls.length;
+      finishRollback();
+      await Promise.all([superseded, unauthenticated]);
+      await flush();
+      expect(rollbacks).toBe(1);
+      expect(listsDuringWrite).toEqual([]);
+      expect(listsDuringRollback).toEqual([]);
+      expect(list).not.toHaveBeenCalled();
+      expect(t.native.startPushSocket).not.toHaveBeenCalled();
+      expect(keychain._store.size).toBe(rollbackSaved ? 0 : 1);
+
+      if (!rollbackSaved) {
+        const [service, password] = [...keychain._store][0];
+        const restarted = load();
+        require('react-native-keychain')._store.set(service, password);
+        await restarted.sdk.initialize(successorConfig);
+        await expect(restarted.sdk.startPushSocket({})).rejects.toThrow('E_NOT_AUTHENTICATED');
+        expect(restarted.native.startPushSocket).not.toHaveBeenCalled();
+      }
+    });
+
     it('restarts the socket with the token and claims of a new identity', async () => {
       const t = load();
       await t.sdk.initialize(config);

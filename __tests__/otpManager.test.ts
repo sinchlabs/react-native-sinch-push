@@ -1353,6 +1353,7 @@ describe('through the SDK entry point', () => {
   it('removeIdentity drops pending requests', async () => {
     const { sdk, list } = load();
     await sdk.initialize(baseConfig);
+    await sdk.setIdentity({ userID: 'u', signedUserID: 's' });
     sdk.setOtpHandler(jest.fn());
     list.mockResolvedValue([req('p3')]);
     (global as any).__fireSinchPushEvent('SinchPush:onOtpHint', { messageId: 'p3' });
@@ -1421,6 +1422,11 @@ describe('through the SDK entry point', () => {
 
   it('S1: a setIdentity queued ahead of removeIdentity cannot reopen the gate mid-removal', async () => {
     const { sdk, list } = load();
+    const { DefaultAuthRepository, AuthModel } = require('../src/api/authRepository');
+    jest.spyOn(DefaultAuthRepository.prototype, 'createSignedToken').mockImplementation(
+      async (config: any, userId: unknown, signedUserId: unknown) =>
+        new AuthModel({ ...config, accessToken: 'jwt', sinchIdentity: { kind: 'selfSigned', userId, signedUserId } }),
+    );
     await sdk.initialize(baseConfig);
     sdk.setDeviceToken('token-1');
     await sdk.setIdentity({ userID: 'alice', signedUserID: 's1' });

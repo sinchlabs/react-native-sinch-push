@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file sinch/push/sdk/v1beta1/sdk.proto.
  */
 export const file_sinch_push_sdk_v1beta1_sdk: GenFile = /*@__PURE__*/
-  fileDesc("CiBzaW5jaC9wdXNoL3Nkay92MWJldGExL3Nkay5wcm90bxIWc2luY2gucHVzaC5zZGsudjFiZXRhMSKGBAoQU3Vic2NyaWJlUmVxdWVzdBITCgZjb25maWcYASABKAlIAIgBARISCgV0b2tlbhgCIAEoCUgBiAEBEhYKCWNvbmZpZ19pZBgDIAEoCUgCiAEBEhkKDGRldmljZV90b2tlbhgEIAEoCUgDiAEBEhwKD2luc3RhbGxhdGlvbl9pZBgFIAEoCUgEiAEBEj0KCHBsYXRmb3JtGAYgASgOMiYuc2luY2gucHVzaC52MWJldGExLnJlc291cmNlcy5QbGF0Zm9ybUgFiAEBEhcKCm9zX3ZlcnNpb24YByABKAlIBogBARIYCgtzZGtfdmVyc2lvbhgIIAEoCUgHiAEBEhYKCWJ1bmRsZV9pZBgJIAEoCUgIiAEBElUKEmJhY2tncm91bmRfc2VydmljZRgKIAEoDjI0LnNpbmNoLnB1c2gudjFiZXRhMS5yZXNvdXJjZXMuQmFja2dyb3VuZFNlcnZpY2VTdGF0ZUgJiAEBQgkKB19jb25maWdCCAoGX3Rva2VuQgwKCl9jb25maWdfaWRCDwoNX2RldmljZV90b2tlbkISChBfaW5zdGFsbGF0aW9uX2lkQgsKCV9wbGF0Zm9ybUINCgtfb3NfdmVyc2lvbkIOCgxfc2RrX3ZlcnNpb25CDAoKX2J1bmRsZV9pZEIVChNfYmFja2dyb3VuZF9zZXJ2aWNlIkEKEVN1YnNjcmliZVJlc3BvbnNlEhoKDXN1YnNjcmliZXJfaWQYASABKAlIAIgBAUIQCg5fc3Vic2NyaWJlcl9pZCKkAQoSVW5zdWJzY3JpYmVSZXF1ZXN0EhMKBmNvbmZpZxgBIAEoCUgAiAEBEhIKBXRva2VuGAIgASgJSAGIAQESFgoJY29uZmlnX2lkGAMgASgJSAKIAQESGQoMZGV2aWNlX3Rva2VuGAQgASgJSAOIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuIqUBChNHZXRQdWJsaWNLZXlSZXF1ZXN0EhMKBmNvbmZpZxgBIAEoCUgAiAEBEhIKBXRva2VuGAIgASgJSAGIAQESFgoJY29uZmlnX2lkGAMgASgJSAKIAQESGQoMZGV2aWNlX3Rva2VuGAQgASgJSAOIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuIioKFEdldFB1YmxpY0tleVJlc3BvbnNlEhIKCnB1YmxpY19rZXkYASABKAkiOwoNR3JvdXBzUmVxdWVzdBIVCg1zdWJzY3JpYmVyX2lkGAEgASgJEhMKC2dyb3VwX25hbWVzGAIgAygJIikKEEdldEdyb3Vwc1JlcXVlc3QSFQoNc3Vic2NyaWJlcl9pZBgBIAEoCSIoChFHZXRHcm91cHNSZXNwb25zZRITCgtncm91cF9uYW1lcxgBIAMoCSKgAQoNUmVwb3J0ZWRFdmVudBISCgptZXNzYWdlX2lkGAEgASgJEhUKDXN1YnNjcmliZXJfaWQYAiABKAkSFwoKZ3JvdXBfbmFtZRgDIAEoCUgAiAEBEjwKCmV2ZW50X3R5cGUYBCABKA4yKC5zaW5jaC5wdXNoLmV2ZW50cy52MWJldGExLlB1c2hFdmVudFR5cGVCDQoLX2dyb3VwX25hbWUiTAoTUmVwb3J0RXZlbnRzUmVxdWVzdBI1CgZldmVudHMYASADKAsyJS5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlcG9ydGVkRXZlbnQiuwEKCk90cFJlcXVlc3QSEgoKbWVzc2FnZV9pZBgBIAEoCRItCgRtb2RlGAIgASgOMh8uc2luY2gucHVzaC5zZGsudjFiZXRhMS5PdHBNb2RlEhEKBGNvZGUYAyABKAlIAIgBARIfChdleHBpcmVzX2F0X3VuaXhfc2Vjb25kcxgEIAEoAxITCgt0ZW1wbGF0ZV9pZBgFIAEoCRIYChB0ZW1wbGF0ZV92ZXJzaW9uGAYgASgNQgcKBV9jb2RlIkcKHUxpc3RQZW5kaW5nT3RwUmVxdWVzdHNSZXF1ZXN0EhcKCm1lc3NhZ2VfaWQYASABKAlIAIgBAUINCgtfbWVzc2FnZV9pZCJWCh5MaXN0UGVuZGluZ090cFJlcXVlc3RzUmVzcG9uc2USNAoIcmVxdWVzdHMYASADKAsyIi5zaW5jaC5wdXNoLnNkay52MWJldGExLk90cFJlcXVlc3QiNwoRUmVzcG9uZE90cFJlcXVlc3QSEgoKbWVzc2FnZV9pZBgBIAEoCRIOCgZyZXN1bHQYAiABKAkirgEKElJlc3BvbmRPdHBSZXNwb25zZRJDCgdvdXRjb21lGAEgASgOMjIuc2luY2gucHVzaC5zZGsudjFiZXRhMS5SZXNwb25kT3RwUmVzcG9uc2UuT3V0Y29tZSJTCgdPdXRjb21lEhcKE09VVENPTUVfVU5TUEVDSUZJRUQQABIMCghBQ0NFUFRFRBABEhQKEEFMUkVBRFlfQU5TV0VSRUQQAhILCgdFWFBJUkVEEAMiQQoVR2V0T3RwVGVtcGxhdGVSZXF1ZXN0EhgKC3RlbXBsYXRlX2lkGAEgASgJSACIAQFCDgoMX3RlbXBsYXRlX2lkIjcKCU90cEJ1dHRvbhINCgVjb2xvchgBIAEoCRIMCgR0ZXh0GAIgASgJEg0KBXN0eWxlGAMgASgJIoECChZHZXRPdHBUZW1wbGF0ZVJlc3BvbnNlEhMKC3RlbXBsYXRlX2lkGAEgASgJEg8KB3ZlcnNpb24YAiABKA0SGAoQYmFja2dyb3VuZF9jb2xvchgDIAEoCRINCgV0aXRsZRgEIAEoCRIQCghzdWJ0aXRsZRgFIAEoCRIRCglpbWFnZV91cmwYBiABKAkSOQoOcHJpbWFyeV9idXR0b24YByABKAsyIS5zaW5jaC5wdXNoLnNkay52MWJldGExLk90cEJ1dHRvbhI4Cg1jYW5jZWxfYnV0dG9uGAggASgLMiEuc2luY2gucHVzaC5zZGsudjFiZXRhMS5PdHBCdXR0b24qTAoHT3RwTW9kZRIYChRPVFBfTU9ERV9VTlNQRUNJRklFRBAAEhEKDU9UUF9NT0RFX0NPREUQARIUChBPVFBfTU9ERV9BUFBST1ZFEAIy8gcKClNka1NlcnZpY2USYgoJU3Vic2NyaWJlEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXNwb25zZSIAElMKC1Vuc3Vic2NyaWJlEiouc2luY2gucHVzaC5zZGsudjFiZXRhMS5VbnN1YnNjcmliZVJlcXVlc3QaFi5nb29nbGUucHJvdG9idWYuRW1wdHkiABJrCgxHZXRQdWJsaWNLZXkSKy5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlcXVlc3QaLC5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlc3BvbnNlIgASTQoKSm9pbkdyb3VwcxIlLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuR3JvdXBzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEk4KC0xlYXZlR3JvdXBzEiUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5Hcm91cHNSZXF1ZXN0GhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5IgASYgoJR2V0R3JvdXBzEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXNwb25zZSIAElUKDFJlcG9ydEV2ZW50cxIrLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVwb3J0RXZlbnRzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEokBChZMaXN0UGVuZGluZ090cFJlcXVlc3RzEjUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5MaXN0UGVuZGluZ090cFJlcXVlc3RzUmVxdWVzdBo2LnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuTGlzdFBlbmRpbmdPdHBSZXF1ZXN0c1Jlc3BvbnNlIgASZQoKUmVzcG9uZE90cBIpLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVzcG9uZE90cFJlcXVlc3QaKi5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlc3BvbmRPdHBSZXNwb25zZSIAEnEKDkdldE90cFRlbXBsYXRlEi0uc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRPdHBUZW1wbGF0ZVJlcXVlc3QaLi5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldE90cFRlbXBsYXRlUmVzcG9uc2UiAGIGcHJvdG8z", [file_google_protobuf_empty, file_sinch_push_events_v1beta1_events, file_sinch_push_v1beta1_resources]);
+  fileDesc("CiBzaW5jaC9wdXNoL3Nkay92MWJldGExL3Nkay5wcm90bxIWc2luY2gucHVzaC5zZGsudjFiZXRhMSLjBAoQU3Vic2NyaWJlUmVxdWVzdBITCgZjb25maWcYASABKAlIAIgBARISCgV0b2tlbhgCIAEoCUgBiAEBEhYKCWNvbmZpZ19pZBgDIAEoCUgCiAEBEhkKDGRldmljZV90b2tlbhgEIAEoCUgDiAEBEhwKD2luc3RhbGxhdGlvbl9pZBgFIAEoCUgEiAEBEj0KCHBsYXRmb3JtGAYgASgOMiYuc2luY2gucHVzaC52MWJldGExLnJlc291cmNlcy5QbGF0Zm9ybUgFiAEBEhcKCm9zX3ZlcnNpb24YByABKAlIBogBARIYCgtzZGtfdmVyc2lvbhgIIAEoCUgHiAEBEhYKCWJ1bmRsZV9pZBgJIAEoCUgIiAEBElUKEmJhY2tncm91bmRfc2VydmljZRgKIAEoDjI0LnNpbmNoLnB1c2gudjFiZXRhMS5yZXNvdXJjZXMuQmFja2dyb3VuZFNlcnZpY2VTdGF0ZUgJiAEBEkgKDmVuY3J5cHRpb25fa2V5GAwgASgLMisuc2luY2gucHVzaC5zZGsudjFiZXRhMS5EZXZpY2VFbmNyeXB0aW9uS2V5SAqIAQFCCQoHX2NvbmZpZ0IICgZfdG9rZW5CDAoKX2NvbmZpZ19pZEIPCg1fZGV2aWNlX3Rva2VuQhIKEF9pbnN0YWxsYXRpb25faWRCCwoJX3BsYXRmb3JtQg0KC19vc192ZXJzaW9uQg4KDF9zZGtfdmVyc2lvbkIMCgpfYnVuZGxlX2lkQhUKE19iYWNrZ3JvdW5kX3NlcnZpY2VCEQoPX2VuY3J5cHRpb25fa2V5IloKE0RldmljZUVuY3J5cHRpb25LZXkSEgoKcHVibGljX2tleRgBIAEoDBIOCgZrZXlfaWQYAiABKAkSHwoXY3JlYXRlZF9hdF91bml4X3NlY29uZHMYAyABKAMiQQoRU3Vic2NyaWJlUmVzcG9uc2USGgoNc3Vic2NyaWJlcl9pZBgBIAEoCUgAiAEBQhAKDl9zdWJzY3JpYmVyX2lkIqQBChJVbnN1YnNjcmliZVJlcXVlc3QSEwoGY29uZmlnGAEgASgJSACIAQESEgoFdG9rZW4YAiABKAlIAYgBARIWCgljb25maWdfaWQYAyABKAlIAogBARIZCgxkZXZpY2VfdG9rZW4YBCABKAlIA4gBAUIJCgdfY29uZmlnQggKBl90b2tlbkIMCgpfY29uZmlnX2lkQg8KDV9kZXZpY2VfdG9rZW4ipQEKE0dldFB1YmxpY0tleVJlcXVlc3QSEwoGY29uZmlnGAEgASgJSACIAQESEgoFdG9rZW4YAiABKAlIAYgBARIWCgljb25maWdfaWQYAyABKAlIAogBARIZCgxkZXZpY2VfdG9rZW4YBCABKAlIA4gBAUIJCgdfY29uZmlnQggKBl90b2tlbkIMCgpfY29uZmlnX2lkQg8KDV9kZXZpY2VfdG9rZW4iKgoUR2V0UHVibGljS2V5UmVzcG9uc2USEgoKcHVibGljX2tleRgBIAEoCSI7Cg1Hcm91cHNSZXF1ZXN0EhUKDXN1YnNjcmliZXJfaWQYASABKAkSEwoLZ3JvdXBfbmFtZXMYAiADKAkiKQoQR2V0R3JvdXBzUmVxdWVzdBIVCg1zdWJzY3JpYmVyX2lkGAEgASgJIigKEUdldEdyb3Vwc1Jlc3BvbnNlEhMKC2dyb3VwX25hbWVzGAEgAygJIqABCg1SZXBvcnRlZEV2ZW50EhIKCm1lc3NhZ2VfaWQYASABKAkSFQoNc3Vic2NyaWJlcl9pZBgCIAEoCRIXCgpncm91cF9uYW1lGAMgASgJSACIAQESPAoKZXZlbnRfdHlwZRgEIAEoDjIoLnNpbmNoLnB1c2guZXZlbnRzLnYxYmV0YTEuUHVzaEV2ZW50VHlwZUINCgtfZ3JvdXBfbmFtZSJMChNSZXBvcnRFdmVudHNSZXF1ZXN0EjUKBmV2ZW50cxgBIAMoCzIlLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVwb3J0ZWRFdmVudCK7AQoKT3RwUmVxdWVzdBISCgptZXNzYWdlX2lkGAEgASgJEi0KBG1vZGUYAiABKA4yHy5zaW5jaC5wdXNoLnNkay52MWJldGExLk90cE1vZGUSEQoEY29kZRgDIAEoCUgAiAEBEh8KF2V4cGlyZXNfYXRfdW5peF9zZWNvbmRzGAQgASgDEhMKC3RlbXBsYXRlX2lkGAUgASgJEhgKEHRlbXBsYXRlX3ZlcnNpb24YBiABKA1CBwoFX2NvZGUiRwodTGlzdFBlbmRpbmdPdHBSZXF1ZXN0c1JlcXVlc3QSFwoKbWVzc2FnZV9pZBgBIAEoCUgAiAEBQg0KC19tZXNzYWdlX2lkIlYKHkxpc3RQZW5kaW5nT3RwUmVxdWVzdHNSZXNwb25zZRI0CghyZXF1ZXN0cxgBIAMoCzIiLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuT3RwUmVxdWVzdCI3ChFSZXNwb25kT3RwUmVxdWVzdBISCgptZXNzYWdlX2lkGAEgASgJEg4KBnJlc3VsdBgCIAEoCSKuAQoSUmVzcG9uZE90cFJlc3BvbnNlEkMKB291dGNvbWUYASABKA4yMi5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlc3BvbmRPdHBSZXNwb25zZS5PdXRjb21lIlMKB091dGNvbWUSFwoTT1VUQ09NRV9VTlNQRUNJRklFRBAAEgwKCEFDQ0VQVEVEEAESFAoQQUxSRUFEWV9BTlNXRVJFRBACEgsKB0VYUElSRUQQAyJBChVHZXRPdHBUZW1wbGF0ZVJlcXVlc3QSGAoLdGVtcGxhdGVfaWQYASABKAlIAIgBAUIOCgxfdGVtcGxhdGVfaWQiNwoJT3RwQnV0dG9uEg0KBWNvbG9yGAEgASgJEgwKBHRleHQYAiABKAkSDQoFc3R5bGUYAyABKAkigQIKFkdldE90cFRlbXBsYXRlUmVzcG9uc2USEwoLdGVtcGxhdGVfaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoDRIYChBiYWNrZ3JvdW5kX2NvbG9yGAMgASgJEg0KBXRpdGxlGAQgASgJEhAKCHN1YnRpdGxlGAUgASgJEhEKCWltYWdlX3VybBgGIAEoCRI5Cg5wcmltYXJ5X2J1dHRvbhgHIAEoCzIhLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuT3RwQnV0dG9uEjgKDWNhbmNlbF9idXR0b24YCCABKAsyIS5zaW5jaC5wdXNoLnNkay52MWJldGExLk90cEJ1dHRvbiIuChdHZXRTZWFsZWRNZXNzYWdlUmVxdWVzdBITCgtmZXRjaF90b2tlbhgBIAEoCSJNChhHZXRTZWFsZWRNZXNzYWdlUmVzcG9uc2USEAoIZW52ZWxvcGUYASABKAwSHwoXZXhwaXJlc19hdF91bml4X3NlY29uZHMYAiABKAMqTAoHT3RwTW9kZRIYChRPVFBfTU9ERV9VTlNQRUNJRklFRBAAEhEKDU9UUF9NT0RFX0NPREUQARIUChBPVFBfTU9ERV9BUFBST1ZFEAIy6wgKClNka1NlcnZpY2USYgoJU3Vic2NyaWJlEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5TdWJzY3JpYmVSZXNwb25zZSIAElMKC1Vuc3Vic2NyaWJlEiouc2luY2gucHVzaC5zZGsudjFiZXRhMS5VbnN1YnNjcmliZVJlcXVlc3QaFi5nb29nbGUucHJvdG9idWYuRW1wdHkiABJrCgxHZXRQdWJsaWNLZXkSKy5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlcXVlc3QaLC5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldFB1YmxpY0tleVJlc3BvbnNlIgASTQoKSm9pbkdyb3VwcxIlLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuR3JvdXBzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEk4KC0xlYXZlR3JvdXBzEiUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5Hcm91cHNSZXF1ZXN0GhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5IgASYgoJR2V0R3JvdXBzEiguc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXF1ZXN0Gikuc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRHcm91cHNSZXNwb25zZSIAElUKDFJlcG9ydEV2ZW50cxIrLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVwb3J0RXZlbnRzUmVxdWVzdBoWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eSIAEokBChZMaXN0UGVuZGluZ090cFJlcXVlc3RzEjUuc2luY2gucHVzaC5zZGsudjFiZXRhMS5MaXN0UGVuZGluZ090cFJlcXVlc3RzUmVxdWVzdBo2LnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuTGlzdFBlbmRpbmdPdHBSZXF1ZXN0c1Jlc3BvbnNlIgASZQoKUmVzcG9uZE90cBIpLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuUmVzcG9uZE90cFJlcXVlc3QaKi5zaW5jaC5wdXNoLnNkay52MWJldGExLlJlc3BvbmRPdHBSZXNwb25zZSIAEnEKDkdldE90cFRlbXBsYXRlEi0uc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRPdHBUZW1wbGF0ZVJlcXVlc3QaLi5zaW5jaC5wdXNoLnNkay52MWJldGExLkdldE90cFRlbXBsYXRlUmVzcG9uc2UiABJ3ChBHZXRTZWFsZWRNZXNzYWdlEi8uc2luY2gucHVzaC5zZGsudjFiZXRhMS5HZXRTZWFsZWRNZXNzYWdlUmVxdWVzdBowLnNpbmNoLnB1c2guc2RrLnYxYmV0YTEuR2V0U2VhbGVkTWVzc2FnZVJlc3BvbnNlIgBiBnByb3RvMw", [file_google_protobuf_empty, file_sinch_push_events_v1beta1_events, file_sinch_push_v1beta1_resources]);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.SubscribeRequest
@@ -79,6 +79,14 @@ export type SubscribeRequest = Message<"sinch.push.sdk.v1beta1.SubscribeRequest"
    * @generated from field: optional sinch.push.v1beta1.resources.BackgroundServiceState background_service = 10;
    */
   backgroundService?: BackgroundServiceState | undefined;
+
+  /**
+   * 11 is the device attestation (reserved elsewhere).
+   * E2EE (E15): absent = nothing changes on the server; present with an empty public_key = WITHDRAW.
+   *
+   * @generated from field: optional sinch.push.sdk.v1beta1.DeviceEncryptionKey encryption_key = 12;
+   */
+  encryptionKey?: DeviceEncryptionKey | undefined;
 };
 
 /**
@@ -87,6 +95,39 @@ export type SubscribeRequest = Message<"sinch.push.sdk.v1beta1.SubscribeRequest"
  */
 export const SubscribeRequestSchema: GenMessage<SubscribeRequest> = /*@__PURE__*/
   messageDesc(file_sinch_push_sdk_v1beta1_sdk, 0);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.DeviceEncryptionKey
+ */
+export type DeviceEncryptionKey = Message<"sinch.push.sdk.v1beta1.DeviceEncryptionKey"> & {
+  /**
+   * 32 bytes, X25519, little-endian as RFC 7748; EMPTY = withdraw
+   *
+   * @generated from field: bytes public_key = 1;
+   */
+  publicKey: Uint8Array;
+
+  /**
+   * base64url(SHA-256(public_key)[0:8]), 11 chars, no padding
+   *
+   * @generated from field: string key_id = 2;
+   */
+  keyId: string;
+
+  /**
+   * SDK clock, informational
+   *
+   * @generated from field: int64 created_at_unix_seconds = 3;
+   */
+  createdAtUnixSeconds: bigint;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.DeviceEncryptionKey.
+ * Use `create(DeviceEncryptionKeySchema)` to create a new message.
+ */
+export const DeviceEncryptionKeySchema: GenMessage<DeviceEncryptionKey> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 1);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.SubscribeResponse
@@ -105,7 +146,7 @@ export type SubscribeResponse = Message<"sinch.push.sdk.v1beta1.SubscribeRespons
  * Use `create(SubscribeResponseSchema)` to create a new message.
  */
 export const SubscribeResponseSchema: GenMessage<SubscribeResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 1);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 2);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.UnsubscribeRequest
@@ -141,7 +182,7 @@ export type UnsubscribeRequest = Message<"sinch.push.sdk.v1beta1.UnsubscribeRequ
  * Use `create(UnsubscribeRequestSchema)` to create a new message.
  */
 export const UnsubscribeRequestSchema: GenMessage<UnsubscribeRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 2);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 3);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GetPublicKeyRequest
@@ -177,7 +218,7 @@ export type GetPublicKeyRequest = Message<"sinch.push.sdk.v1beta1.GetPublicKeyRe
  * Use `create(GetPublicKeyRequestSchema)` to create a new message.
  */
 export const GetPublicKeyRequestSchema: GenMessage<GetPublicKeyRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 3);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 4);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GetPublicKeyResponse
@@ -194,7 +235,7 @@ export type GetPublicKeyResponse = Message<"sinch.push.sdk.v1beta1.GetPublicKeyR
  * Use `create(GetPublicKeyResponseSchema)` to create a new message.
  */
 export const GetPublicKeyResponseSchema: GenMessage<GetPublicKeyResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 4);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 5);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GroupsRequest
@@ -216,7 +257,7 @@ export type GroupsRequest = Message<"sinch.push.sdk.v1beta1.GroupsRequest"> & {
  * Use `create(GroupsRequestSchema)` to create a new message.
  */
 export const GroupsRequestSchema: GenMessage<GroupsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 5);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 6);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GetGroupsRequest
@@ -233,7 +274,7 @@ export type GetGroupsRequest = Message<"sinch.push.sdk.v1beta1.GetGroupsRequest"
  * Use `create(GetGroupsRequestSchema)` to create a new message.
  */
 export const GetGroupsRequestSchema: GenMessage<GetGroupsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 6);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 7);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GetGroupsResponse
@@ -250,7 +291,7 @@ export type GetGroupsResponse = Message<"sinch.push.sdk.v1beta1.GetGroupsRespons
  * Use `create(GetGroupsResponseSchema)` to create a new message.
  */
 export const GetGroupsResponseSchema: GenMessage<GetGroupsResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 7);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 8);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.ReportedEvent
@@ -282,7 +323,7 @@ export type ReportedEvent = Message<"sinch.push.sdk.v1beta1.ReportedEvent"> & {
  * Use `create(ReportedEventSchema)` to create a new message.
  */
 export const ReportedEventSchema: GenMessage<ReportedEvent> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 8);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 9);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.ReportEventsRequest
@@ -299,7 +340,7 @@ export type ReportEventsRequest = Message<"sinch.push.sdk.v1beta1.ReportEventsRe
  * Use `create(ReportEventsRequestSchema)` to create a new message.
  */
 export const ReportEventsRequestSchema: GenMessage<ReportEventsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 9);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 10);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.OtpRequest
@@ -347,7 +388,7 @@ export type OtpRequest = Message<"sinch.push.sdk.v1beta1.OtpRequest"> & {
  * Use `create(OtpRequestSchema)` to create a new message.
  */
 export const OtpRequestSchema: GenMessage<OtpRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 10);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 11);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.ListPendingOtpRequestsRequest
@@ -366,7 +407,7 @@ export type ListPendingOtpRequestsRequest = Message<"sinch.push.sdk.v1beta1.List
  * Use `create(ListPendingOtpRequestsRequestSchema)` to create a new message.
  */
 export const ListPendingOtpRequestsRequestSchema: GenMessage<ListPendingOtpRequestsRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 11);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 12);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.ListPendingOtpRequestsResponse
@@ -385,7 +426,7 @@ export type ListPendingOtpRequestsResponse = Message<"sinch.push.sdk.v1beta1.Lis
  * Use `create(ListPendingOtpRequestsResponseSchema)` to create a new message.
  */
 export const ListPendingOtpRequestsResponseSchema: GenMessage<ListPendingOtpRequestsResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 12);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 13);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.RespondOtpRequest
@@ -410,7 +451,7 @@ export type RespondOtpRequest = Message<"sinch.push.sdk.v1beta1.RespondOtpReques
  * Use `create(RespondOtpRequestSchema)` to create a new message.
  */
 export const RespondOtpRequestSchema: GenMessage<RespondOtpRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 13);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 14);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.RespondOtpResponse
@@ -427,7 +468,7 @@ export type RespondOtpResponse = Message<"sinch.push.sdk.v1beta1.RespondOtpRespo
  * Use `create(RespondOtpResponseSchema)` to create a new message.
  */
 export const RespondOtpResponseSchema: GenMessage<RespondOtpResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 14);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 15);
 
 /**
  * @generated from enum sinch.push.sdk.v1beta1.RespondOtpResponse.Outcome
@@ -464,7 +505,7 @@ export enum RespondOtpResponse_Outcome {
  * Describes the enum sinch.push.sdk.v1beta1.RespondOtpResponse.Outcome.
  */
 export const RespondOtpResponse_OutcomeSchema: GenEnum<RespondOtpResponse_Outcome> = /*@__PURE__*/
-  enumDesc(file_sinch_push_sdk_v1beta1_sdk, 14, 0);
+  enumDesc(file_sinch_push_sdk_v1beta1_sdk, 15, 0);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GetOtpTemplateRequest
@@ -483,7 +524,7 @@ export type GetOtpTemplateRequest = Message<"sinch.push.sdk.v1beta1.GetOtpTempla
  * Use `create(GetOtpTemplateRequestSchema)` to create a new message.
  */
 export const GetOtpTemplateRequestSchema: GenMessage<GetOtpTemplateRequest> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 15);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 16);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.OtpButton
@@ -516,7 +557,7 @@ export type OtpButton = Message<"sinch.push.sdk.v1beta1.OtpButton"> & {
  * Use `create(OtpButtonSchema)` to create a new message.
  */
 export const OtpButtonSchema: GenMessage<OtpButton> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 16);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 17);
 
 /**
  * @generated from message sinch.push.sdk.v1beta1.GetOtpTemplateResponse
@@ -578,7 +619,52 @@ export type GetOtpTemplateResponse = Message<"sinch.push.sdk.v1beta1.GetOtpTempl
  * Use `create(GetOtpTemplateResponseSchema)` to create a new message.
  */
 export const GetOtpTemplateResponseSchema: GenMessage<GetOtpTemplateResponse> = /*@__PURE__*/
-  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 17);
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 18);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.GetSealedMessageRequest
+ */
+export type GetSealedMessageRequest = Message<"sinch.push.sdk.v1beta1.GetSealedMessageRequest"> & {
+  /**
+   * the visible sinch.push.fetch value
+   *
+   * @generated from field: string fetch_token = 1;
+   */
+  fetchToken: string;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.GetSealedMessageRequest.
+ * Use `create(GetSealedMessageRequestSchema)` to create a new message.
+ */
+export const GetSealedMessageRequestSchema: GenMessage<GetSealedMessageRequest> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 19);
+
+/**
+ * @generated from message sinch.push.sdk.v1beta1.GetSealedMessageResponse
+ */
+export type GetSealedMessageResponse = Message<"sinch.push.sdk.v1beta1.GetSealedMessageResponse"> & {
+  /**
+   * binary form of the envelope (E5)
+   *
+   * @generated from field: bytes envelope = 1;
+   */
+  envelope: Uint8Array;
+
+  /**
+   * end of the stored entry's TTL
+   *
+   * @generated from field: int64 expires_at_unix_seconds = 2;
+   */
+  expiresAtUnixSeconds: bigint;
+};
+
+/**
+ * Describes the message sinch.push.sdk.v1beta1.GetSealedMessageResponse.
+ * Use `create(GetSealedMessageResponseSchema)` to create a new message.
+ */
+export const GetSealedMessageResponseSchema: GenMessage<GetSealedMessageResponse> = /*@__PURE__*/
+  messageDesc(file_sinch_push_sdk_v1beta1_sdk, 20);
 
 /**
  * @generated from enum sinch.push.sdk.v1beta1.OtpMode
@@ -717,6 +803,19 @@ export const SdkService: GenService<{
     methodKind: "unary";
     input: typeof GetOtpTemplateRequestSchema;
     output: typeof GetOtpTemplateResponseSchema;
+  },
+  /**
+   * --- E2EE (docs/e2ee/impl/CONTRACT.md E13) ---
+   * The one RPC WITHOUT a Chat JWT: the 128-bit fetch token of a sealed push hint is the credential.
+   * Returns only ciphertext sealed to the caller's device key. NOT_FOUND = expired / unknown /
+   * malformed token; RESOURCE_EXHAUSTED = rate limited.
+   *
+   * @generated from rpc sinch.push.sdk.v1beta1.SdkService.GetSealedMessage
+   */
+  getSealedMessage: {
+    methodKind: "unary";
+    input: typeof GetSealedMessageRequestSchema;
+    output: typeof GetSealedMessageResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_sinch_push_sdk_v1beta1_sdk, 0);

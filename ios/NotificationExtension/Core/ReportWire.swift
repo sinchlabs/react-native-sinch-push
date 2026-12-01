@@ -7,7 +7,7 @@
 //
 //    ReportEventsRequest { repeated ReportedEvent events = 1; }
 //    ReportedEvent { string message_id = 1; string subscriber_id = 2; PushEventType event_type = 4; }
-//    PushEventType.DELIVERED = 300
+//    PushEventType.DELIVERED = 300, E2EE_DECRYPT_FAILED = 700
 
 import Foundation
 
@@ -28,6 +28,13 @@ enum ReportOutcome: Equatable {
 
 enum ReportWire {
   static let deliveredEventType: UInt64 = 300
+  /// A sealed push this device could not open (CONTRACT E17, E24); the code stays on the device.
+  static let e2eeDecryptFailedEventType: UInt64 = 700
+
+  /// The event types a queued report may carry; anything else reads as DELIVERED.
+  static func isReportableEventType(_ type: UInt64) -> Bool {
+    type == deliveredEventType || type == e2eeDecryptFailedEventType
+  }
   static let servicePath = "sinch.push.sdk.v1beta1.SdkService/ReportEvents"
   static let contentType = "application/grpc-web+proto"
   /// Per request; the JS flusher batches the same way.
@@ -61,7 +68,7 @@ enum ReportWire {
       appendString(1, key.messageId, to: &event)
       appendString(2, key.subscriberId, to: &event)
       event.append(0x20)  // field 4, varint
-      appendVarint(deliveredEventType, to: &event)
+      appendVarint(isReportableEventType(key.eventType) ? key.eventType : deliveredEventType, to: &event)
       message.append(0x0A)  // ReportEventsRequest.events
       appendVarint(UInt64(event.count), to: &message)
       message.append(event)

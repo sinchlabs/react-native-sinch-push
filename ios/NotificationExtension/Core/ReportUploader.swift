@@ -53,6 +53,16 @@ final class ReportUploader: NSObject, ReportSessionHandling, URLSessionDataDeleg
     identifier == appIdentifier || isExtensionIdentifier(identifier)
   }
 
+  /// Runs after an extension session's task finished and its DELIVERED markers are written (sent, or left as a retry),
+  /// so the app drains what the extension could not open now, not at the next launch or foreground (native
+  /// `ReportUploaders.onExtensionSessionFinished`). Set once by the app's E2EE glue; never called for the app's own session.
+  static var onExtensionSessionFinished: (() -> Void)? {
+    get { hookLock.lock(); defer { hookLock.unlock() }; return extensionSessionFinished }
+    set { hookLock.lock(); defer { hookLock.unlock() }; extensionSessionFinished = newValue }
+  }
+  private static let hookLock = NSLock()
+  private static var extensionSessionFinished: (() -> Void)?
+
   /// How long a recreated extension session with no tasks is kept, in case its events are still on the way.
   private static let idleGraceMs: Int64 = 60 * 60 * 1000
 
@@ -263,6 +273,7 @@ final class ReportUploader: NSObject, ReportSessionHandling, URLSessionDataDeleg
         "\(outcome)", http?.statusCode ?? 0, http?.value(forHTTPHeaderField: "content-type") ?? "-",
         http?.value(forHTTPHeaderField: "grpc-status") ?? "-")
     }
+    if Self.isExtensionIdentifier(identifier) { Self.onExtensionSessionFinished?() }
   }
 
   func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

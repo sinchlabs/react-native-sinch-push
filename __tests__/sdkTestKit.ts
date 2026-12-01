@@ -47,6 +47,7 @@ export function loadSdk(): SdkUnderTest {
   native.removeReportOutboxEntries = jest.fn(async () => undefined);
   native.clearReportOutbox = jest.fn(async () => undefined);
   native.completeBackgroundWake = jest.fn(async () => undefined);
+  native.clearE2eeKeys = jest.fn(async () => undefined);
   native.configureSharedReports = jest.fn(async () => undefined);
   native.setSharedReportSession = jest.fn(async () => undefined);
 

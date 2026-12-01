@@ -17,6 +17,9 @@ internal object OtpHint {
     const val OWNER_SINCH = "sinch"
     const val SUBSCRIBER_ID_KEY = "sinch.push.subscriber_id"
 
+    /** The code of an OTP push. It stays in the payload: never in JS data, a notification's extras or a store. */
+    const val CODE_KEY = "sinch.push.otp.code"
+
     /** The extra an SDK-posted OTP notification carries, so a tap can hint JS. */
     const val EXTRA_REQUEST_ID = "sinch.push.otp.request_id"
 
@@ -41,6 +44,13 @@ internal object OtpHint {
     /** The message id of an OTP payload; null when it is not OTP or names no id (dropped). */
     fun messageId(data: Map<String, String>): String? =
         if (isOtp(data)) data[MESSAGE_ID_KEY]?.takeIf { it.isNotEmpty() } else null
+
+    /**
+     * [data] without `sinch.push.otp.code`: the same instance when it has none. Every path that is not the OTP hint
+     * goes through it (K4), so a sealed content whose metadata carries the key cannot smuggle a code past the OTP rule.
+     */
+    fun withoutCode(data: Map<String, String>): Map<String, String> =
+        if (CODE_KEY in data) data.filterKeys { it != CODE_KEY } else data
 
     /** The data for the generic notification: whitelisted keys only, never the code. */
     fun forNotification(data: Map<String, String>): Map<String, String> {

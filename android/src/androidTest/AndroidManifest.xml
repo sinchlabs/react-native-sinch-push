@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The instrumented test APK only. The library keeps minSdk 21, but react-android (a compile
+  dependency it inherits) declares minSdk 23, which fails the merge of the *test* APK. The E2EE
+  store needs API 23 (Keystore AES), so API 23 is also the lowest emulator the vector test is
+  meant for; the opener under test never touches React Native. Overriding the library's minSdk
+  here changes nothing in what hosts get.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-sdk tools:overrideLibrary="com.facebook.react, com.facebook.fbjni, com.facebook.soloader" />
+</manifest>

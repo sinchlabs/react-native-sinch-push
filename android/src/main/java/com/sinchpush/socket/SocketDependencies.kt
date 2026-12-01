@@ -2,6 +2,7 @@ package com.sinchpush.socket
 
 import android.content.Context
 import android.util.Log
+import com.sinchpush.e2ee.IdentityEpoch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -126,6 +127,12 @@ internal interface NotificationPresenter {
      *   still posted and still grouped, with no sound, vibration or heads-up.
      */
     fun show(message: SinchPushSocketStore.SocketMessage, alert: Boolean): Boolean
+
+    /**
+     * Whether the notification of [messageId] is still on screen: a late fetch result re-posts it only then (R6), the
+     * same check the FCM path makes. A presenter that cannot tell says `true`.
+     */
+    fun isOnScreen(messageId: String): Boolean = true
 }
 
 /**
@@ -180,6 +187,18 @@ internal class SocketDependencies(
     val appVisible: AppVisibility = AppVisibility { false },
     /** Hints JS that an OTP request exists; the default drops it. An OTP message never takes a generic path (S1). */
     val otpHint: (messageId: String) -> Unit = {},
+    /** E2EE (R4). `null` where the SDK cannot decrypt (a client built without it, most tests). */
+    val e2ee: com.sinchpush.e2ee.E2eeSupport? = null,
+    /**
+     * The client alive now, where a late E2EE fetch result is delivered (R3-1). `null`: the client itself (a test with
+     * one client); a function returning `null`: no client is running, so the stored message is replaced without one.
+     */
+    val currentClient: (() -> SinchPushSocketClient?)? = null,
+    /**
+     * H12: the process-wide "JS event emitted" set, shared with the FCM service. Null builds a private one, which is
+     * what a client with no other channel wants.
+     */
+    val emitted: EmittedEvents? = null,
 ) {
     companion object {
         /**
@@ -295,9 +314,11 @@ internal class AndroidNotificationPresenter(context: Context) : NotificationPres
         val target = notificationTarget(message)
         return SinchPushSocketNotifications.show(
             context, message.title, message.body, target.identity.id, alert, tag = target.identity.tag,
-            otpRequestId = target.otpRequestId,
+            otpRequestId = target.otpRequestId, generation = IdentityEpoch.current(),
         )
     }
+
+    override fun isOnScreen(messageId: String): Boolean = SinchNotificationIdentity.isOnScreen(context, messageId)
 
     internal class Target(val identity: SinchNotificationIdentity, val otpRequestId: String?)
 
@@ -343,6 +364,9 @@ internal fun androidSocketDependencies(context: Context): SocketDependencies {
         ),
         appVisible = ActivityManagerAppVisibility(),
         otpHint = com.sinchpush.SinchPushEmitter::onOtpHint,
+        e2ee = runCatching { com.sinchpush.e2ee.E2eeRuntime.get(appContext) }.getOrNull(),
+        currentClient = { SinchPushSocketController.currentClient() },
+        emitted = SharedEmittedEvents.get(),
     )
 }
 
@@ -354,5 +378,23 @@ internal fun androidSocketDependencies(context: Context): SocketDependencies {
 internal data class SinchNotificationIdentity(val tag: String, val id: Int) {
     companion object {
         fun of(messageId: String) = SinchNotificationIdentity(messageId, SocketSpec.SINCH_MESSAGE_NOTIFICATION_ID)
+
+        /**
+         * Whether the notification of [messageId] is still on screen. The one check both channels make before a late
+         * result re-posts it, so a notification the user dismissed (or an addressee never posted) does not come back
+         * (R6). `false` when it cannot be read; `true` below API 23, which has no way to list the active notifications
+         * (and no E2EE key either, K5, so a late result cannot happen there).
+         */
+        fun isOnScreen(context: Context, messageId: String): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M) return true
+            val identity = of(messageId)
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager?
+                ?: return false
+            return try {
+                manager.activeNotifications.any { it.tag == identity.tag && it.id == identity.id }
+            } catch (e: Exception) {
+                false
+            }
+        }
     }
 }

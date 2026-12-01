@@ -306,7 +306,7 @@ class SubscribeDeviceInfoTest {
                 "installationId" to "0b9c1f0e-6f3a-4b8e-9d57-2f6f6c1a7e11",
                 "platform" to "android",
                 "osVersion" to "14",
-                "sdkVersion" to "rn-sinch-push/1.1.0",
+                "sdkVersion" to SocketSpec.DEFAULT_SDK_VERSION,
                 "bundleId" to "com.example.host",
                 "backgroundService" to "ENABLED_RUNNING",
             ),

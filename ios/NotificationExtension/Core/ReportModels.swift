@@ -7,22 +7,59 @@
 
 import Foundation
 
-/// A provider push whose DELIVERED report has to reach the push API.
+/// A report that has to reach the push API: a provider push's DELIVERED (300), or the type-700
+/// `E2EE_DECRYPT_FAILED` of a sealed push this device could not open (CONTRACT E17, E24). An entry
+/// written before E2EE has no type and reads as DELIVERED.
 struct ReportEntry: Codable, Hashable, Sendable {
   var messageId: String
   var subscriberId: String
   /// Epoch milliseconds the push was seen at.
   var enqueuedAtMs: Int64
+  /// The `PushEventType` to report: `ReportWire.deliveredEventType` or `ReportWire.e2eeDecryptFailedEventType`.
+  var eventType: UInt64 = ReportWire.deliveredEventType
 
-  var key: ReportKey { ReportKey(messageId: messageId, subscriberId: subscriberId) }
+  init(
+    messageId: String, subscriberId: String, enqueuedAtMs: Int64,
+    eventType: UInt64 = ReportWire.deliveredEventType
+  ) {
+    self.messageId = messageId
+    self.subscriberId = subscriberId
+    self.enqueuedAtMs = enqueuedAtMs
+    self.eventType = eventType
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    messageId = try c.decode(String.self, forKey: .messageId)
+    subscriberId = try c.decode(String.self, forKey: .subscriberId)
+    enqueuedAtMs = try c.decode(Int64.self, forKey: .enqueuedAtMs)
+    eventType = try c.decodeIfPresent(UInt64.self, forKey: .eventType) ?? ReportWire.deliveredEventType
+  }
+
+  var key: ReportKey { ReportKey(messageId: messageId, subscriberId: subscriberId, eventType: eventType) }
 
   static func == (lhs: ReportEntry, rhs: ReportEntry) -> Bool { lhs.key == rhs.key }
   func hash(into hasher: inout Hasher) { hasher.combine(key) }
 }
 
+/// What a report names. The DELIVERED and the type-700 report of one message are two reports.
 struct ReportKey: Codable, Hashable, Sendable {
   var messageId: String
   var subscriberId: String
+  var eventType: UInt64 = ReportWire.deliveredEventType
+
+  init(messageId: String, subscriberId: String, eventType: UInt64 = ReportWire.deliveredEventType) {
+    self.messageId = messageId
+    self.subscriberId = subscriberId
+    self.eventType = eventType
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    messageId = try c.decode(String.self, forKey: .messageId)
+    subscriberId = try c.decode(String.self, forKey: .subscriberId)
+    eventType = try c.decodeIfPresent(UInt64.self, forKey: .eventType) ?? ReportWire.deliveredEventType
+  }
 }
 
 /// How a Sinch push names its message (the same keys `PushMessageIdentity` reads in the app).

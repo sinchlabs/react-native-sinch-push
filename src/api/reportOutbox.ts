@@ -1,22 +1,29 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 
-/** A provider push native queued as delivered-but-unreported. */
+/**
+ * A provider push native queued as delivered-but-unreported, or (E2EE) a sealed push the device
+ * could not open. `eventType` is the `PushEventType` to report; absent means DELIVERED (300), which
+ * is how an entry queued before E2EE reads.
+ */
 export interface ReportOutboxEntry {
   messageId: string;
   subscriberId: string;
   /** Epoch milliseconds the entry was queued at. */
   enqueuedAt: number;
+  eventType?: number;
+}
+
+/** What a report names: the DELIVERED and the type-700 report of one message are two reports. */
+export interface ReportRef {
+  messageId: string;
+  subscriberId: string;
+  eventType?: number;
 }
 
 export interface ReportOutboxDeps {
   getOutbox(): Promise<ReadonlyArray<ReportOutboxEntry>>;
-  removeEntries(
-    entries: ReadonlyArray<{ messageId: string; subscriberId: string }>,
-  ): Promise<void>;
-  reportEvents(
-    events: ReadonlyArray<{ messageId: string; subscriberId: string }>,
-    accessToken: string,
-  ): Promise<void>;
+  removeEntries(entries: ReadonlyArray<ReportRef>): Promise<void>;
+  reportEvents(events: ReadonlyArray<ReportRef>, accessToken: string): Promise<void>;
   /** The stored device JWT; read again after `Unauthenticated` to pick up a newer one. */
   currentToken(): Promise<string | null>;
   now(): number;

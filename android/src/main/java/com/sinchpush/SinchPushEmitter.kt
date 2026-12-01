@@ -4,6 +4,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
+import com.sinchpush.e2ee.E2eeKeys
 
 object SinchPushEmitter {
 
@@ -52,9 +53,18 @@ object SinchPushEmitter {
   }
 
   fun onMessage(data: Map<String, String>, title: String?, body: String?) {
+    onMessage(data, title, body, update = false)
+  }
+
+  /**
+   * [update] (E2EE, n6): the same message id again with the decrypted content, after a fetch hint
+   * showed the fallback text. JS replaces by id; it is never a new message.
+   */
+  fun onMessage(data: Map<String, String>, title: String?, body: String?, update: Boolean) {
     val payload: WritableMap = Arguments.createMap()
     val dataMap: WritableMap = Arguments.createMap()
-    for ((key, value) in data) {
+    // Host-provided FCM services can call this directly, so strip the wire keys and OTP code here too.
+    for ((key, value) in OtpHint.withoutCode(E2eeKeys.strip(data))) {
       dataMap.putString(key, value)
     }
     payload.putMap("data", dataMap)
@@ -62,6 +72,7 @@ object SinchPushEmitter {
     data["identity"]?.let { payload.putString("identity", it) }
     title?.let { payload.putString("title", title) }
     body?.let { payload.putString("body", body) }
+    if (update) payload.putBoolean("update", true)
     emit(EVENT_PUSH_RECEIVED, payload)
   }
 

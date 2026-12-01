@@ -79,6 +79,25 @@ class SinchPushModule(reactContext: ReactApplicationContext) :
   override fun setOtpScreenSecure(secure: Boolean, viewTag: Double, promise: Promise) =
     impl.setOtpScreenSecure(secure, viewTag, promise)
 
+  override fun configureE2ee(extensionConfigured: Boolean, promise: Promise) =
+    impl.configureE2ee(extensionConfigured, promise)
+
+  override fun configureE2eeWithoutExtension(enabled: Boolean, promise: Promise) =
+    impl.configureE2eeWithoutExtension(enabled, promise)
+
+  override fun bindE2eeIdentity(appId: String, userId: String, promise: Promise) =
+    impl.bindE2eeIdentity(appId, userId, promise)
+
+  override fun getE2eeKey(appId: String, promise: Promise) = impl.getE2eeKey(appId, promise)
+
+  override fun confirmE2eeKey(keyId: String, promise: Promise) = impl.confirmE2eeKey(keyId, promise)
+
+  override fun confirmE2eeWithdraw(promise: Promise) = impl.confirmE2eeWithdraw(promise)
+
+  override fun clearE2eeKeys(promise: Promise) = impl.clearE2eeKeys(promise)
+
+  override fun consumeE2eeResubscribe(promise: Promise) = impl.consumeE2eeResubscribe(promise)
+
   override fun addListener(eventName: String?) = impl.addListener(eventName)
 
   override fun removeListeners(count: Double) = impl.removeListeners(count)

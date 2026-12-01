@@ -62,6 +62,47 @@ enum PushPresentationDecision: Equatable {
   case suppress
 }
 
+/// The ids the app's own APNs path marked first, kept across launches (H19). The registry holds an id whoever marked it
+/// and cannot tell the app's own push from another channel's copy once the process is gone; the foreground sweep of the mode
+/// without an extension looks at pushes an earlier process saw (a background wake, a failed fetch), and must not take its
+/// own mark for another channel's copy. Bounded, oldest first, in `UserDefaults`.
+final class AppApnsMarks {
+  /// The seen registry's capacity, never less (R1): an id the registry still remembers must still have its mark, or an old
+  /// fallback would be taken for another channel's copy and removed by the sweep.
+  static let capacity = SeenSet.capacity
+  private static let key = "com.sinch.push.apnsMarkedIds"
+
+  private let defaults: UserDefaults
+  private let lock = NSLock()
+
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+  }
+
+  func insert(_ id: String) {
+    guard !id.isEmpty else { return }
+    lock.lock()
+    defer { lock.unlock() }
+    var ids = defaults.stringArray(forKey: Self.key) ?? []
+    guard !ids.contains(id) else { return }
+    ids.append(id)
+    if ids.count > Self.capacity { ids.removeFirst(ids.count - Self.capacity) }
+    defaults.set(ids, forKey: Self.key)
+  }
+
+  func contains(_ id: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return (defaults.stringArray(forKey: Self.key) ?? []).contains(id)
+  }
+
+  func removeAll() {
+    lock.lock()
+    defer { lock.unlock() }
+    defaults.removeObject(forKey: Self.key)
+  }
+}
+
 /// The `willPresent` / `didReceiveRemoteNotification` rules over the shared
 /// registry.
 struct PushPresentationDecider {
@@ -69,15 +110,19 @@ struct PushPresentationDecider {
   let outbox: ReportOutbox?
   /// Called once per queued report.
   let onQueued: (() -> Void)?
+  /// The same marks across launches, when the host keeps them (the sweep of the mode without an extension asks for them).
+  let persistedMarks: AppApnsMarks?
 
   init(
     registry: SeenMessageRegistry,
     outbox: ReportOutbox? = nil,
-    onQueued: (() -> Void)? = nil
+    onQueued: (() -> Void)? = nil,
+    persistedMarks: AppApnsMarks? = nil
   ) {
     self.registry = registry
     self.outbox = outbox
     self.onQueued = onQueued
+    self.persistedMarks = persistedMarks
   }
 
   /// An APNs notification arriving while the app is in the foreground.
@@ -87,15 +132,24 @@ struct PushPresentationDecider {
   ///   its own banner a duplicate.
   /// - No id ⇒ present, no dedupe.
   /// - Id already seen ⇒ suppress. Unseen ⇒ mark it, present.
+  ///
+  /// - Parameter countsMarksOfEarlierLaunches: A mark the app's APNs path made in an earlier process is the app's own too
+  ///   (R1 of H19: a sweep or a tap after a relaunch): an id the registry holds, that this path marked first, is `.present`
+  ///   and reports nothing (its DELIVERED went out then). `false` keeps the rule of the live paths: an id already seen is
+  ///   a copy.
   func decide(
-    userInfo: [AnyHashable: Any], requestIdentifier: String?
+    userInfo: [AnyHashable: Any], requestIdentifier: String?, countsMarksOfEarlierLaunches: Bool = false
   ) -> PushPresentationDecision {
     if PushMessageIdentity.isSocketOriginated(userInfo: userInfo) { return .present }
     guard
       let id = PushMessageIdentity.messageId(
         userInfo: userInfo, requestIdentifier: requestIdentifier)
     else { return .present }
-    guard registry.markSeen(id) else { return .suppress }
+    // The persisted mark is written under the registry's lock (R5): a concurrent decision never sees one without the other.
+    guard registry.markSeenOnApnsPath(id, whileLocked: { persistedMarks?.insert(id) }) else {
+      if countsMarksOfEarlierLaunches, persistedMarks?.contains(id) == true { return .present }
+      return .suppress
+    }
     queueProviderPushReport(userInfo: userInfo)
     return .present
   }
@@ -123,9 +177,9 @@ struct PushPresentationDecider {
     guard let id = PushMessageIdentity.messageId(userInfo: userInfo, requestIdentifier: nil)
     else { return .present }
     if appIsActive && Self.hasAlert(userInfo: userInfo) {
-      return registry.contains(id) ? .suppress : .present
+      return registry.containsLocally(id) ? .suppress : .present
     }
-    guard registry.markSeen(id) else { return .suppress }
+    guard registry.markSeenOnApnsPath(id, whileLocked: { persistedMarks?.insert(id) }) else { return .suppress }
     queueProviderPushReport(userInfo: userInfo)
     return .present
   }

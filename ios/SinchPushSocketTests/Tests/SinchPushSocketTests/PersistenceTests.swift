@@ -18,6 +18,26 @@ import XCTest
 @testable import SinchPushSocket
 
 final class PersistenceTests: XCTestCase {
+  func testPendingMessageMigrationRewritesPreviouslyPersistedMixedTokens() throws {
+    let suite = "e2ee-mixed-persistence-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let key = "com.sinch.push.socket.pendingMessages"
+    let token = "legacy-secret-fetch-token"
+    let mixed = SocketMessageEvent(
+      id: "m", sinchMessageId: "sm", ackToken: "a", title: nil, body: nil, imageUrl: nil,
+      metadata: ["sinch.push.enc": "ENVELOPE", "sinch.push.fetch": token], importance: 0, trigger: nil,
+      enqueuedAt: 0, receivedAt: 0)
+    defaults.set(try JSONEncoder().encode([mixed]), forKey: key)
+
+    let store = UserDefaultsSocketStateStore(defaults: defaults)
+    XCTAssertEqual(store.loadPendingMessages().first?.metadata, ["sinch.push.enc": "ENVELOPE"])
+    XCTAssertNil(try XCTUnwrap(defaults.data(forKey: key)).range(of: Data(token.utf8)))
+
+    store.savePendingMessages([mixed])
+    XCTAssertNil(try XCTUnwrap(defaults.data(forKey: key)).range(of: Data(token.utf8)))
+  }
+
   private var suiteName: String = ""
   private var defaults: UserDefaults!
 

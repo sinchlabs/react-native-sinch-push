@@ -2,6 +2,14 @@ package com.sinchpush.socket
 
 import com.squareup.wire.ProtoReader
 import okio.Buffer
+import com.sinchpush.OtpHint
+import com.sinchpush.e2ee.E2eeCode
+import com.sinchpush.e2ee.E2eeFetchPolicy
+import com.sinchpush.e2ee.E2eeFetchRetryEntry
+import com.sinchpush.e2ee.E2eeKeys
+import com.sinchpush.e2ee.E2eeNormalized
+import com.sinchpush.e2ee.HintOutcome
+import com.sinchpush.e2ee.IdentityEpoch
 import sinch.push.delivery.v1beta1.ws.Ack
 import sinch.push.delivery.v1beta1.ws.AuthChallenge
 import sinch.push.delivery.v1beta1.ws.Close
@@ -46,6 +54,8 @@ internal class SinchPushSocketClient(
     // SB-64: the process-wide set when the host supplies it (FCM dedupes through
     // the same instance); a private one over the store otherwise.
     private val seen = deps.seen ?: SeenSet(deps.store, SocketSpec.SEEN_SET_CAPACITY)
+    // H12: the same for the JS `message` event, shared with the FCM emit.
+    private val emitted = deps.emitted ?: EmittedEvents()
     private val tracker = ReportTracker(
         store = deps.store,
         clock = clock,
@@ -66,6 +76,13 @@ internal class SinchPushSocketClient(
     @Volatile private var lastError: String? = null
     @Volatile private var stopped: Boolean = false
 
+    /**
+     * Set by [stop], the controller dropping this client (R3-1): a late E2EE fetch result is not delivered through a
+     * retired client. Not set by a protocol stop (`UNAUTHORIZED`, `BG_RESUMED`) and never by a reconnect, so a result
+     * that is still valid for the same identity survives both.
+     */
+    @Volatile private var retired: Boolean = false
+
     /** SB-44: `reconnectAttempts` before this session's handshake zeroed it. */
     @Volatile private var reconnectAttemptsBeforeHelloAck: Int = 0
 
@@ -84,12 +101,14 @@ internal class SinchPushSocketClient(
     fun start() {
         scheduler.execute {
             stopped = false
+            retired = false
             reconnectAttempts = 0
             openSocket()
         }
     }
 
     fun stop() {
+        retired = true
         scheduler.execute {
             stopped = true
             cancelTimers()
@@ -423,6 +442,7 @@ internal class SinchPushSocketClient(
      * replaying an id already acked - sends nothing further.
      */
     private fun deliverMessage(pooled: PooledMessage, ackToken: String) {
+        val captured = IdentityEpoch.current()
         val id = pooled.message_id
         if (id.isEmpty()) {
             // SB-31: nothing is reported against an empty id; the relay refuses
@@ -468,7 +488,7 @@ internal class SinchPushSocketClient(
 
         val pn = pooled.push_notification
         val alert = pn?.alert
-        val message = SinchPushSocketStore.SocketMessage(
+        val received = SinchPushSocketStore.SocketMessage(
             id = id,
             sinchMessageId = pooled.sinch_message_id,
             ackToken = ackToken,
@@ -487,37 +507,208 @@ internal class SinchPushSocketClient(
             background = config.backgroundService,
             shown = false,
         )
-        // OTP (S1): an OTP message only hints JS. Never recorded in the JS-readable buffer, never
-        // to the listener. No message id: dropped (DELIVERED is out).
-        if (com.sinchpush.OtpHint.isOtp(message.metadata)) {
-            val otpId = com.sinchpush.OtpHint.messageId(message.metadata)
-            if (otpId == null) {
-                logger.debug("otp message $id dropped")
+        // E2EE (CONTRACT E17, E13): the DELIVERED is out; now a sealed push is opened (inline) or its fetch is queued
+        // (hint). Everything below continues on `intake.message`: the opened copy, or the stripped fallback. A push with
+        // neither `enc` nor `fetch` is not sealed (S7): it only loses a wire `kid` / `dec` (N3).
+        val intake = when {
+            received.isSealed -> intakeSealed(received, captured)
+            received.metadata.keys.any { it in E2eeKeys.STRIPPED } -> SealedIntake(received.stripped())
+            else -> SealedIntake(received)
+        }
+        val committed = IdentityEpoch.commit(captured) {
+            // A sealed push that opened to a `kind=otp` without the full P1 envelope is the S6 hint-only case.
+            if (received.isSealed && OtpHint.isOtp(intake.message.metadata) && !OtpHint.isVerifiedOtp(intake.message.metadata)) {
+                OtpHint.messageId(intake.message.metadata)?.let(deps.otpHint)
+                logger.debug("unverified otp message $id: hint only")
                 return
             }
-            deps.otpHint(otpId)
-            if (shouldDisplayOtpNotification()) {
-                // The presenter gets a copy without `sinch.push.otp.code`.
-                val safe = message.copy(metadata = com.sinchpush.OtpHint.forNotification(message.metadata))
-                if (showNotification(safe)) {
-                    tracker.report(id, pooled.sinch_message_id, ReportStatus.DISPLAYED, reason = "", reportTransport())
+            // OTP (S1, P13): an OTP message only hints JS, the same intake for a plain and a sealed one. Never recorded in
+            // the JS-readable buffer, never to the listener, and the code reaches no notification. No message id: dropped
+            // (DELIVERED is out).
+            if (OtpHint.isOtp(intake.message.metadata)) {
+                val otpId = OtpHint.messageId(intake.message.metadata)
+                if (otpId == null) {
+                    logger.debug("otp message $id dropped")
+                    return
                 }
+                deps.otpHint(otpId)
+                if (IdentityEpoch.isCurrent(captured) && shouldDisplayOtpNotification()) {
+                    // The presenter gets a copy without `sinch.push.otp.code`.
+                    val safe = intake.message.copy(metadata = OtpHint.forNotification(intake.message.metadata))
+                    if (showNotification(safe)) {
+                        tracker.report(id, pooled.sinch_message_id, ReportStatus.DISPLAYED, reason = "", reportTransport())
+                    }
+                }
+                return
             }
-            return
+            // K4: a non-OTP message never carries the OTP code, whatever its sealed metadata held.
+            val message = intake.message.copy(metadata = OtpHint.withoutCode(intake.message.metadata))
+            // A host listener that throws must not take the notification (or the
+            // service's socket thread) down with it; the DELIVERED is already out.
+            runCatching {
+                // S2: the store keeps the sealed form (ciphertext only); a read returns opened, stripped copies.
+                SinchPushSocketStore.recordMessage(if (intake.storeSealed) received else message, intake.kid)
+                // H12: the FCM copy of this message already emitted its `message` (a data-only sealed copy that failed or
+                // came back with no content claims no presentation id, so this copy got here): JS hears the same id as an
+                // update, never a second message.
+                currentListener?.onMessage(if (emitted.claim(id)) message else message.copy(update = true))
+            }.onFailure { logger.warn("message listener failed for $id: ${it.message}") }
+            // SB-30: a notification that was actually posted is a DISPLAYED. One
+            // the platform refused was never shown, and saying otherwise writes a
+            // record of a screen the user never saw. An `enc` already opened (the other copy) suppresses only the post (F8).
+            if (IdentityEpoch.isCurrent(captured) && !intake.duplicate && shouldDisplayNotification() && showNotification(message)) {
+                tracker.report(id, pooled.sinch_message_id, ReportStatus.DISPLAYED, reason = "", reportTransport())
+            }
         }
-        // A host listener that throws must not take the notification (or the
-        // service's socket thread) down with it; the DELIVERED is already out.
-        runCatching {
-            SinchPushSocketStore.recordMessage(message)
-            currentListener?.onMessage(message)
-        }.onFailure { logger.warn("message listener failed for $id: ${it.message}") }
-        // SB-30: a notification that was actually posted is a DISPLAYED. One
-        // the platform refused was never shown, and saying otherwise writes a
-        // record of a screen the user never saw.
-        if (shouldDisplayNotification() && showNotification(message)) {
-            tracker.report(id, pooled.sinch_message_id, ReportStatus.DISPLAYED, reason = "", reportTransport())
+        if (!committed) return
+        // R3-2: a fetch hint showed its fallback above; the content follows from the fetch, on its own executor (B1).
+        intake.hintToFetch?.let { startHintFetch(received, it, captured) }
+    }
+
+    /** What the E2EE step of one relay message hands on. */
+    private class SealedIntake(
+        /** The opened copy, or the stripped fallback (S8); an unsealed message unchanged. */
+        val message: SinchPushSocketStore.SocketMessage,
+        /** The key id the stored sealed copy needs (R3-7). */
+        val kid: String? = null,
+        /** The same `enc` was opened before: skip only the notification. */
+        val duplicate: Boolean = false,
+        /** The sealed form goes into the store (an unsealed message stores itself). */
+        val storeSealed: Boolean = false,
+        /** The hint payload to fetch, for a fetch hint. */
+        val hintToFetch: Map<String, String>? = null,
+    )
+
+    private fun intakeSealed(received: SinchPushSocketStore.SocketMessage, captured: Long): SealedIntake {
+        val e2ee = deps.e2ee ?: return SealedIntake(received.stripped())
+        val payload = received.metadata
+        if (E2eeKeys.ENC !in payload) {
+            // A hint is never OTP (E13). Fallback now, content when the fetch lands.
+            return SealedIntake(received.stripped(), storeSealed = true, hintToFetch = payload)
+        }
+        // Inline: the open is cheap, so it runs here on the scheduler thread.
+        return when (val result = e2ee.open(payload, E2eeFetchPolicy.RELAY, captured).result) {
+            is E2eeNormalized.Opened -> SealedIntake(
+                message = received.withOpened(result),
+                kid = result.kid,
+                duplicate = result.duplicate,
+                storeSealed = true,
+            )
+            is E2eeNormalized.Failed -> {
+                IdentityEpoch.commit(captured) { reportOpenFailure(received, result.code, result.transient) }
+                SealedIntake(received.stripped())
+            }
+            else -> SealedIntake(received.stripped())
         }
     }
+
+    /**
+     * `FAILED` with reason `e2ee:<code>`, after the DELIVERED that is already out (M8). The tracker reports once per
+     * `(message_id, status)`, so a message already reported as `fetch_failed` gets no second one when a later retry fails
+     * to open (K2).
+     */
+    private fun reportOpenFailure(received: SinchPushSocketStore.SocketMessage, code: E2eeCode, transient: Boolean) {
+        tracker.report(received.id, received.sinchMessageId, ReportStatus.FAILED, "e2ee:${code.wire}", reportTransport())
+        deps.e2ee?.onOpenFailure(code, transient)
+    }
+
+    /**
+     * Fetches a hint's envelope on the runtime's fetch executor (never the socket thread, B1) and hands the result back
+     * through the **current** client's scheduler. The result is checked against the identity epoch captured here and
+     * the client's retirement, never against `epochs` (R3-1: a reconnect must not drop a fetch that is still valid).
+     */
+    private fun startHintFetch(received: SinchPushSocketStore.SocketMessage, payload: Map<String, String>, captured: Long) {
+        val e2ee = deps.e2ee ?: return
+        e2ee.fetchExecutor.execute {
+            if (!IdentityEpoch.isCurrent(captured)) return@execute
+            val outcome = try {
+                e2ee.open(payload, E2eeFetchPolicy.RELAY, captured)
+            } catch (e: Exception) {
+                HintOutcome(E2eeNormalized.Failed(E2eeKeys.strip(payload), E2eeCode.FETCH_FAILED, transient = true))
+            }
+            IdentityEpoch.commit(captured) {
+                val failed = outcome.result as? E2eeNormalized.Failed
+                if (failed != null && failed.code == E2eeCode.FETCH_FAILED && !failed.transient) {
+                    // H15: a final failure (NOT_FOUND, ...) is reported once by `applyFetchResult` and never waits in the retry
+                    // set; it also removes an entry an earlier, retryable attempt of the same message left (native parity, D7).
+                    e2ee.retry.remove(received.id)
+                } else if (failed != null && failed.code == E2eeCode.FETCH_FAILED) {
+                    // Off the socket thread: it encrypts under the Keystore.
+                    val token = payload[E2eeKeys.FETCH]
+                    if (token != null) {
+                        e2ee.addToRetry(
+                            E2eeFetchRetryEntry(
+                                token = token,
+                                messageId = received.id,
+                                subscriberId = payload[E2eeKeys.SUBSCRIBER_ID].orEmpty(),
+                                source = E2eeFetchRetryEntry.SOURCE_RELAY,
+                                addedAtMs = clock.nowMs(),
+                                identityKey = e2ee.identityKey(),
+                            ),
+                        )
+                    }
+                }
+            }
+            // The scheduler of the client alive now, which may not be the one that started the fetch.
+            val currentClient = deps.currentClient
+            val target = if (currentClient == null) this else currentClient()
+            if (target == null) {
+                // No client is alive: the stored message still gets its envelope (the `enc` is in the set already and no
+                // retry entry exists, so a drop would keep the fallback for good, R3). No listener, no notification.
+                synchronized(IdentityEpoch.lock) {
+                    if (IdentityEpoch.isCurrent(captured)) SinchPushSocketStore.replaceWithFetched(received, outcome)
+                }
+                return@execute
+            }
+            target.scheduler.execute { target.applyFetchResult(received, outcome, captured) }
+        }
+    }
+
+    /** A foreground retry fetched a stored hint's envelope: apply it on this client's scheduler. */
+    internal fun postFetchResult(received: SinchPushSocketStore.SocketMessage, outcome: HintOutcome, captured: Long) {
+        scheduler.execute { applyFetchResult(received, outcome, captured) }
+    }
+
+    /**
+     * Applies a fetch result on this client's scheduler thread: the stored message is replaced in place, the listener
+     * gets the opened copy as an **update** (n6, same message id) and the notification is re-posted under the same
+     * identity, silently, and only while the fallback is still on screen (R6, P5). A failure leaves the fallback and
+     * reports `FAILED` once.
+     */
+    internal fun applyFetchResult(received: SinchPushSocketStore.SocketMessage, outcome: HintOutcome, captured: Long) {
+        IdentityEpoch.commit(captured) {
+            when (val result = outcome.result) {
+                is E2eeNormalized.Opened -> {
+                    if (outcome.envelope == null) return
+                    // The sealed form that stays in the store: the hint without its token, with the fetched envelope as
+                    // inline text, so a later read opens it like any inline message. Even for a retired client (R3). The
+                    // epoch check and the write are one step under the epoch lock, so a logout's wipe cannot land between.
+                    SinchPushSocketStore.replaceWithFetched(received, outcome)
+                    if (retired) return
+                    // K4: a hint is never OTP, but a sealed one that did open to `kind=otp` takes the OTP path only.
+                    if (OtpHint.isOtp(result.data)) {
+                        if (OtpHint.isVerifiedOtp(result.data)) OtpHint.messageId(result.data)?.let(deps.otpHint)
+                        return
+                    }
+                    val opened = received.withOpened(result).copy(update = true)
+                    runCatching { currentListener?.onMessage(opened) }
+                        .onFailure { logger.warn("message listener failed for ${received.id}: ${it.message}") }
+                    if (IdentityEpoch.isCurrent(captured) && !result.duplicate &&
+                        shouldDisplayNotification() && onScreenOrUnknown(received.id)
+                    ) {
+                        // Same identity as the fallback, so it replaces it; silent, the user was alerted already.
+                        runCatching { deps.notifications.show(opened, false) }
+                            .onFailure { logger.warn("notification failed for ${received.id}: ${it.message}") }
+                    }
+                }
+                is E2eeNormalized.Failed -> if (!retired) reportOpenFailure(received, result.code, result.transient)
+                else -> Unit
+            }
+        }
+    }
+
+    private fun onScreenOrUnknown(messageId: String): Boolean =
+        runCatching { deps.notifications.isOnScreen(messageId) }.getOrDefault(true)
 
     /**
      * SB-29: `last_seen_message_id` is the newest *received* id, persisted on

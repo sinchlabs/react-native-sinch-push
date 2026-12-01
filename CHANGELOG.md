@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Add native end-to-end encryption for sealed Sinch Push messages on iOS 17 and later and on eligible Android installations. iOS apps can opt in with a Notification Service Extension and App Group, or use app-only decryption. Sealed delivery requires per-app server enablement and sealed fetch hints require server support for `GetSealedMessage`. [E2EE setup](docs/e2ee.md)
+- Keep OTP code and approval requests and programmatic OTP appearance. Template lookups remain explicit debug actions.
+- Retry failed server-side unsubscribe requests after local sign-out. Apps awaiting `removeIdentity` can handle `SinchUnsubscribeError` and complete their local sign-out. [Signing out](README.md#signing-out)
+- Keep in-flight identity operations scoped to the configuration that started them.
+
 ## 1.2.0
 
 - Add Sinch Push OTP support for code and approval requests on iOS and Android.

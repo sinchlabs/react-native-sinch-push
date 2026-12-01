@@ -107,15 +107,15 @@ final class CrossProcessLock {
   private let url: URL
   private let processLock = NSLock()
 
-  init(directory: URL) {
-    url = directory.appendingPathComponent("reports.lock")
+  init(directory: URL, name: String = "reports.lock") {
+    url = directory.appendingPathComponent(name)
   }
 
   /// Runs `body` with the file lock held; `nil` only when the lock file cannot be opened.
   /// When another process keeps the lock past the retry window `body` runs without it
   /// (best effort: a rare lost update is cheaper than blocking, and a blocked process that gets
   /// suspended with the lock is killed).
-  func withLock<T>(_ body: () -> T) -> T? {
+  func withLock<T>(requireLock: Bool = false, _ body: () -> T) -> T? {
     processLock.lock()
     defer { processLock.unlock() }
     let fd = open(url.path, O_CREAT | O_RDWR, 0o600)
@@ -127,6 +127,7 @@ final class CrossProcessLock {
       close(fd)
       ProcessAssertion.end(background)
     }
+    if !locked && requireLock { return nil }
     if !locked { NSLog("[SinchPush] report store lock is busy; continuing without it") }
     return body()
   }
@@ -199,10 +200,18 @@ struct ReportMarker: Codable, Equatable {
   /// When `state` was set.
   var atMs: Int64
   var enqueuedAtMs: Int64
+  /// `nil` in a marker written before E2EE: DELIVERED.
+  var eventType: UInt64?
 
-  var key: ReportKey { ReportKey(messageId: messageId, subscriberId: subscriberId) }
+  var key: ReportKey {
+    ReportKey(
+      messageId: messageId, subscriberId: subscriberId,
+      eventType: eventType ?? ReportWire.deliveredEventType)
+  }
   var entry: ReportEntry {
-    ReportEntry(messageId: messageId, subscriberId: subscriberId, enqueuedAtMs: enqueuedAtMs)
+    ReportEntry(
+      messageId: messageId, subscriberId: subscriberId, enqueuedAtMs: enqueuedAtMs,
+      eventType: eventType ?? ReportWire.deliveredEventType)
   }
 }
 
@@ -281,7 +290,11 @@ final class ReportMarkerStore {
           markers[index].state = state
           markers[index].atMs = now()
         } else {
-          let entry = known ?? ReportEntry(messageId: key.messageId, subscriberId: key.subscriberId, enqueuedAtMs: now())
+          let entry =
+            known
+            ?? ReportEntry(
+              messageId: key.messageId, subscriberId: key.subscriberId, enqueuedAtMs: now(),
+              eventType: key.eventType)
           markers.append(marker(entry, state))
         }
       }
@@ -291,7 +304,9 @@ final class ReportMarkerStore {
   private func marker(_ entry: ReportEntry, _ state: ReportMarkerState) -> ReportMarker {
     ReportMarker(
       messageId: entry.messageId, subscriberId: entry.subscriberId, state: state, atMs: now(),
-      enqueuedAtMs: entry.enqueuedAtMs)
+      enqueuedAtMs: entry.enqueuedAtMs,
+      // A DELIVERED marker keeps the shape an older build wrote.
+      eventType: entry.eventType == ReportWire.deliveredEventType ? nil : entry.eventType)
   }
 
   private func isExcluding(_ marker: ReportMarker) -> Bool {

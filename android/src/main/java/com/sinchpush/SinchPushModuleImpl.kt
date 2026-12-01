@@ -16,6 +16,9 @@ import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.uimanager.UIManagerHelper
+import com.facebook.react.bridge.LifecycleEventListener
+import com.sinchpush.e2ee.E2eeKeyOffer
+import com.sinchpush.e2ee.E2eeRuntime
 import com.sinchpush.socket.AndroidDeviceEnvironment
 import com.sinchpush.socket.AndroidSocketLogger
 import com.sinchpush.socket.DeviceInfoChanges
@@ -27,6 +30,8 @@ import com.sinchpush.socket.NativeReports
 import com.sinchpush.socket.RelayDisabledException
 import com.sinchpush.socket.RelaySwitchController
 import com.sinchpush.socket.ReportFlusher
+import com.sinchpush.socket.ReportKey
+import com.sinchpush.socket.ReportWire
 import com.sinchpush.socket.SharedReportOutbox
 import com.sinchpush.socket.SharedReportSession
 import com.sinchpush.socket.SinchPushSocketController
@@ -53,6 +58,15 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
       }
     })
     DeviceInfoChanges.attach(reactContext.applicationContext)
+    // E2EE (R4): a fetch that failed transiently is retried when the app comes to the foreground; the late
+    // result is an update of a message the fallback already showed (n6). Never on the main thread.
+    reactContext.addLifecycleEventListener(object : LifecycleEventListener {
+      override fun onHostResume() {
+        retryE2eeFetches()
+      }
+      override fun onHostPause() {}
+      override fun onHostDestroy() {}
+    })
     if (BuildConfig.FCM_AVAILABLE) {
       // Notification channel must exist before posting (API 26+).
       SinchPushNotifications.ensureChannel(reactContext.applicationContext)
@@ -196,7 +210,11 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
   }
 
   fun getPendingPushMessages(promise: Promise) {
-    promise.resolve(toWritableArray(SinchPushSocketController.messages()))
+    val epoch = com.sinchpush.e2ee.IdentityEpoch.current()
+    val messages = SinchPushSocketController.messages()
+    if (!com.sinchpush.e2ee.IdentityEpoch.commit(epoch) { promise.resolve(toWritableArray(messages)) }) {
+      promise.resolve(Arguments.createArray())
+    }
   }
 
   fun clearPendingPushMessages(promise: Promise) {
@@ -367,6 +385,7 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
       map.putString("messageId", entry.messageId)
       map.putString("subscriberId", entry.subscriberId)
       map.putDouble("enqueuedAt", entry.enqueuedAtMs.toDouble())
+      map.putInt("eventType", entry.eventType)
       entries.pushMap(map)
     }
     promise.resolve(entries)
@@ -374,14 +393,20 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
 
   /** Drops the named reports; the rest keep their place. */
   fun removeReportOutboxEntries(entries: ReadableArray?, promise: Promise) {
-    val keys = mutableListOf<Pair<String, String>>()
+    val keys = mutableListOf<ReportKey>()
     if (entries != null) {
       for (index in 0 until entries.size()) {
         val entry: ReadableMap? = entries.getMap(index)
         if (entry == null) continue
         val messageId = entry.getString("messageId") ?: continue
         val subscriberId = entry.getString("subscriberId") ?: continue
-        keys.add(messageId to subscriberId)
+        // An entry without an event type is a DELIVERED one (queued before E2EE).
+        val eventType = if (entry.hasKey("eventType") && !entry.isNull("eventType")) {
+          entry.getInt("eventType")
+        } else {
+          ReportWire.DELIVERED_EVENT_TYPE
+        }
+        keys.add(Triple(messageId, subscriberId, eventType))
       }
     }
     SharedReportOutbox.get(reactContext.applicationContext).remove(keys)
@@ -392,6 +417,98 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
   fun clearReportOutbox(promise: Promise) {
     SharedReportOutbox.get(reactContext.applicationContext).clear()
     promise.resolve(null)
+  }
+
+  // --- E2EE (docs/e2ee-native-contract.md section 5). None of these returns a private key. ---
+
+  /** The Android capability is the build and the API level (`E2eeRuntime.capable`); there is no host flag. */
+  fun configureE2ee(extensionConfigured: Boolean, promise: Promise) {
+    promise.resolve(null)
+  }
+
+  /** iOS only (`ios.e2eeWithoutExtension`): Android has no notification service extension, so there is nothing to opt in to. */
+  fun configureE2eeWithoutExtension(enabled: Boolean, promise: Promise) {
+    promise.resolve(null)
+  }
+
+  fun bindE2eeIdentity(appId: String, userId: String, promise: Promise) {
+    e2ee(promise, "E_E2EE_BIND") { it.keyStore.bindIdentity(appId, userId) }
+  }
+
+  fun getE2eeKey(appId: String, promise: Promise) {
+    try {
+      val support = E2eeRuntime.get(reactContext.applicationContext)
+      val offer = support.keyStore.getKey(appId)
+      if (offer is E2eeKeyOffer.None) support.endResubscribeIfIncapable()
+      when (offer) {
+        is E2eeKeyOffer.Key -> promise.resolve(
+          Arguments.createMap().apply {
+            putString("publicKey", android.util.Base64.encodeToString(offer.publicKey, android.util.Base64.NO_WRAP))
+            putString("keyId", offer.keyId)
+            putDouble("createdAtSeconds", offer.createdAtSeconds.toDouble())
+          },
+        )
+        is E2eeKeyOffer.Withdraw -> promise.resolve(Arguments.createMap().apply { putBoolean("withdraw", true) })
+        is E2eeKeyOffer.None -> promise.resolve(null)
+      }
+    } catch (t: Throwable) {
+      // No key rather than a failed Subscribe: JS logs and subscribes without one.
+      promise.reject("E_E2EE_KEY", t.javaClass.simpleName, t)
+    }
+  }
+
+  fun confirmE2eeKey(keyId: String, promise: Promise) {
+    // The Subscribe that carried the key succeeded: it also ends a pending re-send (K10).
+    e2ee(promise, "E_E2EE_CONFIRM") {
+      it.keyStore.confirmKey(keyId)
+      it.endResubscribe()
+    }
+  }
+
+  fun confirmE2eeWithdraw(promise: Promise) {
+    e2ee(promise, "E_E2EE_WITHDRAW") {
+      it.keyStore.confirmWithdraw()
+      it.endResubscribe()
+    }
+  }
+
+  fun clearE2eeKeys(promise: Promise) {
+    e2ee(promise, "E_E2EE_CLEAR") { it.keyStore.clear() }
+  }
+
+  fun consumeE2eeResubscribe(promise: Promise) {
+    try {
+      // A read: the flag ends with the Subscribe that succeeded (`confirmE2eeKey` / `confirmE2eeWithdraw`).
+      promise.resolve(E2eeRuntime.get(reactContext.applicationContext).isResubscribePending())
+    } catch (t: Throwable) {
+      promise.resolve(false)
+    }
+  }
+
+  private fun e2ee(promise: Promise, code: String, block: (com.sinchpush.e2ee.E2eeSupport) -> Unit) {
+    try {
+      block(E2eeRuntime.get(reactContext.applicationContext))
+      promise.resolve(null)
+    } catch (t: Throwable) {
+      promise.reject(code, t.javaClass.simpleName, t)
+    }
+  }
+
+  /**
+   * The app came to the foreground: the runtime retries the hints whose fetch failed (K10), on its own executor, never
+   * on the main thread. The late result goes through the runtime's sinks: an update of a message the fallback already
+   * showed (n6).
+   */
+  private fun retryE2eeFetches() {
+    // `onHostResume` runs on the main thread, and the first `E2eeRuntime.get` builds the Keystore ciphers and reads
+    // files; the retry set is read under the Keystore too. All of it goes to a background thread (A5).
+    resumeExecutor.execute {
+      try {
+        E2eeRuntime.get(reactContext.applicationContext).onForeground()
+      } catch (t: Throwable) {
+        Log.w("SinchPushE2ee", "fetch retry failed: ${t.javaClass.simpleName}")
+      }
+    }
   }
 
   /** iOS only (answers a `SinchPushBackgroundWake`); Android never emits the event. */
@@ -460,6 +577,11 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
 
     @Volatile
     private var legacyOtpCleaned = false
+
+    /** One daemon thread for the foreground retry of E2EE hints: never the main thread (A5). */
+    private val resumeExecutor: java.util.concurrent.Executor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "SinchPushE2eeResume").apply { isDaemon = true }
+    }
 
     /**
      * Must outlast the JS flusher's worst case (up to five failed attempts with

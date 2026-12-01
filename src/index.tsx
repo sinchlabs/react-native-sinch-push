@@ -17,15 +17,16 @@ import {
 } from './api';
 import type {
   AuthDataSource,
-  AuthRepository,
   DeviceTokenStorage,
   FingerprintStore,
   PushRepository,
-  Transport,
 } from './api';
-import type { AppConfig, SinchIdentity } from './api/authRepository';
+import type { AppConfig, AuthModel, SinchIdentity } from './api/authRepository';
 import { onInAppMessageHandler } from './api/inAppMessage';
+import { PendingUnsubscribes } from './api/pendingUnsubscribe';
 import {
+  discardTaps,
+  pauseHeldTaps,
   subscribeToDeviceInfoChanged,
   subscribeToOtpHint,
   subscribeToPush,
@@ -33,7 +34,14 @@ import {
   subscribeToReportQueued,
   subscribeToToken,
 } from './api/eventBus';
-import { isDeviceInfo, subscribeFingerprint, toSubscribeDeviceInfo } from './api/deviceInfo';
+import {
+  isDeviceInfo,
+  subscribeFingerprint,
+  toSubscribeDeviceInfo,
+  type SubscribeDeviceInfo,
+} from './api/deviceInfo';
+import { parseE2eeKeyOffer, withdrawEncryptionKey, type E2eeKeyOffer } from './api/e2eeKey';
+import { decodeJwtClaims } from './api/jwtClaims';
 import {
   clearPendingPushMessages,
   displayNotification,
@@ -45,7 +53,6 @@ import {
   reportPushMessageStatus,
   sendPushSocketPoll,
   setPushSocketInitConfig,
-  setPushSocketTokenProvider,
   startPushSocket,
   stopPushSocket,
 } from './pushSocket';
@@ -100,6 +107,21 @@ export type {
 } from './otp/types';
 export { OtpErrorCode } from './otp/types';
 
+/**
+ * The requested identity is signed out locally. The push API still holds its
+ * subscriber, so that user's pushes can reach this device. The SDK retries the
+ * `Unsubscribe` on the next start, foreground, `setIdentity` and `removeIdentity`.
+ */
+export class SinchUnsubscribeError extends Error {
+  readonly cause: unknown;
+
+  constructor(cause: unknown) {
+    super('the requested identity is signed out locally, but the push API could not be told; the SDK retries the unsubscribe');
+    this.name = 'SinchUnsubscribeError';
+    this.cause = cause;
+  }
+}
+
 export type {
   PushSocketConfig,
   PushSocketMessage,
@@ -140,11 +162,10 @@ const DEVICE_INFO_DEBOUNCE_MS = 1000;
 const BACKGROUND_WAKE_FLUSH_TIMEOUT_MS = 20_000;
 
 let _config: SinchPushConfig | null = null;
-let _authTransport: Transport | null = null;
-let _pushTransport: Transport | null = null;
 let _authDataSource: AuthDataSource | null = null;
-let _authRepository: AuthRepository | null = null;
 let _pushRepository: PushRepository | null = null;
+// Logouts the server has not heard of (see `removeIdentity`).
+let _pendingUnsubscribes: PendingUnsubscribes | null = null;
 let _deviceTokenStorage: DeviceTokenStorage = defaultDeviceTokenStorage;
 let _fingerprintStore: FingerprintStore = resolveFingerprintStore(_deviceTokenStorage);
 let _tokenResendSub: Subscription | null = null;
@@ -157,12 +178,21 @@ let _appStateSub: { remove(): void } | null = null;
 let _flusherWaiters: Array<(flusher: ReportOutboxFlusher) => void> = [];
 // iOS: the App Group is told to native before the first credential is mirrored.
 let _sharedReportsConfigured: Promise<void> = Promise.resolve();
+// Successor native configuration waits for any earlier logout to clear its own container.
+let _logoutNativeRetired: Promise<void> = Promise.resolve();
 // Tail of the serialized Subscribe queue (never rejects). See `runExclusive`.
 let _subscribeLock: Promise<unknown> = Promise.resolve();
 // OTP (src/otp): the manager exists after `initialize`; the handler and the
 // event listeners outlive it, so a call made before `initialize` is not lost.
 let _otpManager: OtpManager | null = null;
 let _initializeGeneration = 0;
+let _authGeneration = 0;
+let _authScope: { key: string; account: string; transportToken: string | null } | null = null;
+let _pendingMint: { account: string; generation: number; result: Promise<AuthModel> } | null = null;
+let _tapScope: { key: string; mode: 'initial' | 'switching' | 'ready' } | null = null;
+let _otpGateClosed = false;
+
+type NativeAuthContext = { generation: number; configured: Promise<void> };
 let _otpHandler: OtpHandler | null = null;
 const _otpListeners = new Set<(e: OtpEvent) => void>();
 
@@ -188,42 +218,13 @@ export function initialize(
     }
   }
 
-  // Disposal calls host listeners synchronously. Retire the old manager before
-  // these callbacks so a nested initialize can take ownership of installation.
-  const generation = ++_initializeGeneration;
+  const initializeGeneration = ++_initializeGeneration;
+  const isLatestInitialize = () => initializeGeneration === _initializeGeneration;
   const previousOtpManager = _otpManager;
   _otpManager = null;
-  previousOtpManager?.dispose();
-  if (generation !== _initializeGeneration) return Promise.resolve();
 
-  setAuthToken(null);
-  let transportToken: string | null = null;
-  const authToken = () => generation === _initializeGeneration ? transportToken : null;
-  const publishToken = (token: string | null) => {
-    if (generation !== _initializeGeneration) return;
-    transportToken = token;
-    setAuthToken(token);
-  };
-  const otpAppearance = snapshotOtpAppearance(config.otpAppearance);
-  _config = config;
-  setPushSocketInitConfig(config);
-  if (options.deviceTokenStorage) {
-    _deviceTokenStorage = options.deviceTokenStorage;
-  }
-  _fingerprintStore = resolveFingerprintStore(_deviceTokenStorage);
+  config = { ...config, ios: config.ios && { ...config.ios }, socket: config.socket && { ...config.socket } };
   const { pushBaseUrl, chatBaseUrl } = resolveRegion(config);
-  _authTransport = buildTransport({
-    baseUrl: chatBaseUrl,
-    useBinaryFormat: false,
-    enableLogging: config.enableLogging,
-    authToken,
-  });
-  _pushTransport = buildTransport({
-    baseUrl: pushBaseUrl,
-    enableLogging: config.enableLogging,
-    authToken,
-  });
-
   const account = accountKeyFor({
     clientID: config.clientID,
     projectID: config.projectID,
@@ -231,21 +232,102 @@ export function initialize(
     region: config.env,
     customPushApiUrl: config.customPushApiUrl,
   });
+  const { appGroup, e2eeExtension, e2eeWithoutExtension } = config.ios ?? {};
+  const credentialKey = JSON.stringify([
+    config.clientID, config.projectID, config.configID, config.env,
+    pushBaseUrl, chatBaseUrl, config.socket?.customWsUrl || null,
+  ]);
+  const authKey = JSON.stringify([
+    credentialKey, appGroup || null, e2eeExtension === true, e2eeWithoutExtension === true,
+  ]);
+  if (_authScope?.key !== authKey) {
+    _authScope = { key: authKey, account, transportToken: null };
+    _authGeneration++;
+    _otpGateClosed = false;
+    setAuthToken(null);
+  }
+  const authScope = _authScope;
+  const generation = _authGeneration;
+  const isCurrent = () => generation === _authGeneration;
+  const authToken = () => isCurrent() ? authScope.transportToken : null;
+  const publishToken = (token: string | null) => {
+    if (!isCurrent()) return;
+    authScope.transportToken = token;
+    setAuthToken(token);
+  };
+  const socketKey = JSON.stringify([
+    authKey, config.socket?.allowInsecureWs === true, config.socket?.enabled,
+  ]);
+  const tapScope: NonNullable<typeof _tapScope> = {
+    key: socketKey,
+    mode: !_tapScope ? 'initial' : _tapScope.key === socketKey ? _tapScope.mode : 'switching',
+  };
+  _tapScope = tapScope;
+  const resumeTaps = tapScope.mode === 'switching'
+    ? discardTaps()
+    : tapScope.mode === 'initial' ? pauseHeldTaps() : undefined;
+  const finishTapInitialization = () => {
+    if (_tapScope === tapScope) tapScope.mode = 'ready';
+    resumeTaps?.();
+  };
+
+  const otpAppearance = snapshotOtpAppearance(config.otpAppearance);
+  _config = config;
+  if (options.deviceTokenStorage) {
+    _deviceTokenStorage = options.deviceTokenStorage;
+  }
+  _fingerprintStore = resolveFingerprintStore(_deviceTokenStorage);
+  const authRepository = new DefaultAuthRepository(buildTransport({
+    baseUrl: chatBaseUrl,
+    useBinaryFormat: false,
+    enableLogging: config.enableLogging,
+    // Issuing a signed identity uses the signature, without a previous push JWT.
+    authToken: () => null,
+  }));
+  _pushRepository = new DefaultPushRepository(buildTransport({
+    baseUrl: pushBaseUrl,
+    enableLogging: config.enableLogging,
+    authToken,
+  }));
+
   const storage = new KeychainTokenStorage(account);
-  _authRepository = new DefaultAuthRepository(_authTransport);
-  _authDataSource = new DefaultAuthDataSource(_authRepository, storage, publishToken);
-  _pushRepository = new DefaultPushRepository(_pushTransport);
+  const authDataSource = new DefaultAuthDataSource(authRepository, storage, publishToken, isCurrent, {
+    credentialKey,
+    waitForPreviousMint: () => {
+      // Another initialization can share this Keychain account while its prior write rolls back.
+      const mint = _pendingMint;
+      if (mint?.account === account && mint.generation !== generation) {
+        return mint.result.then(() => {}, () => {});
+      }
+      return undefined;
+    },
+  });
+  _authDataSource = authDataSource;
+  _pendingUnsubscribes = new PendingUnsubscribes(account, _pushRepository);
   // OTP calls carry the access token and the answer: they never follow a redirect (S3).
   const otpRepository = new DefaultPushRepository(
     buildTransport({ baseUrl: pushBaseUrl, enableLogging: config.enableLogging, redirect: 'error', authToken }),
   );
-  _reportFlusher = createReportFlusher(_pushRepository, _authDataSource);
+  _reportFlusher = createReportFlusher(_pushRepository, authDataSource);
   const waiting = _flusherWaiters;
   _flusherWaiters = [];
   for (const resolve of waiting) resolve(_reportFlusher);
-  const authDataSource = _authDataSource;
-  setPushSocketTokenProvider(() => authDataSource.currentAccessToken());
-  _sharedReportsConfigured = configureSharedReports(config.ios?.appGroup);
+  setPushSocketInitConfig(config, socketKey, () => authDataSource.currentAccessToken());
+  const sharedReportsConfigured = Promise.all([_sharedReportsConfigured, _logoutNativeRetired]).then(async () => {
+    if (!isCurrent()) return;
+    await configureSharedReports(appGroup);
+    if (!isCurrent()) return;
+    await configureE2ee(e2eeExtension === true, e2eeWithoutExtension === true, generation);
+  });
+  _sharedReportsConfigured = sharedReportsConfigured;
+
+  // Disposal calls host listeners synchronously. Give those callbacks the new
+  // account and let a nested initialize take over before installing watchers.
+  previousOtpManager?.dispose();
+  if (!isLatestInitialize()) {
+    finishTapInitialization();
+    return Promise.resolve();
+  }
 
   // Install the persistent token-event watcher BEFORE we trigger native token
   // capture so the very first emission (which may be the FCM token fetched
@@ -253,8 +335,11 @@ export function initialize(
   installTokenResendWatcher();
   installDeviceInfoWatcher();
   installReportOutboxWatchers();
-  installOtpManager(generation, otpRepository, authDataSource, pushBaseUrl, config.projectID, otpAppearance);
-  if (generation !== _initializeGeneration) return Promise.resolve();
+  installOtpManager(initializeGeneration, otpRepository, authDataSource, pushBaseUrl, config.projectID, otpAppearance);
+  if (!isLatestInitialize()) {
+    finishTapInitialization();
+    return Promise.resolve();
+  }
 
   // The relay off switch (SB-66): an explicit `socket.enabled` is applied and
   // persisted natively *before* the start-up check below, so that check (and
@@ -264,8 +349,9 @@ export function initialize(
   const relayApplied =
     typeof explicitRelay === 'boolean'
       ? runExclusive(async () => {
+          if (!isLatestInitialize()) return;
           try {
-            await applyRelaySwitch(explicitRelay);
+            await applyRelaySwitch(explicitRelay, initializeGeneration);
           } catch (e) {
             // A switch native could not apply must not stop the SDK from
             // initializing: the host is warned here, and the start-up check
@@ -276,46 +362,46 @@ export function initialize(
         })
       : null;
 
+  void runExclusive(async (nativeAuth) => {
+    try {
+      if (!isLatestInitialize()) return;
+      const auth = await authDataSource.currentAuthorization();
+      if (!isLatestInitialize()) return;
+      if (auth?.accessToken) {
+        publishToken(auth.accessToken);
+        // A launch straight into the foreground emits no AppState change.
+        if (AppState.currentState === 'active') flushReportOutbox();
+        await mirrorSharedReportSession(nativeAuth, auth);
+      } else {
+        // Native may still hold the session of the previous configuration.
+        await nativeAuth.configured;
+        if (isLatestInitialize()) await clearSharedReportSession();
+      }
+    } finally {
+      finishTapInitialization();
+    }
+  }).catch(() => {});
+
+  // A logout of an earlier run that the push API never heard of.
+  void runExclusive(async () => {
+    if (isLatestInitialize()) await flushPendingUnsubscribes();
+  });
+
   // App start: the token is unchanged but the OS, the SDK or the background
   // service may not be what the last Subscribe carried. The check is
   // fire-and-forget: it is not part of the promise `initialize` returns.
-  void runExclusive(() => resubscribeIfChanged()).catch((e) => {
+  void runExclusive(async (nativeAuth) => {
+    if (isLatestInitialize()) await resubscribeIfChanged(nativeAuth);
+  }).catch((e) => {
     // eslint-disable-next-line no-console
     console.warn('[sinch] subscribe on start failed', e);
   });
-
-  authDataSource
-    .currentAccessToken()
-    .then((t) => {
-      if (generation !== _initializeGeneration) return;
-      if (t) {
-        publishToken(t);
-        // A launch straight into the foreground emits no AppState change.
-        if (AppState.currentState === 'active') flushReportOutbox();
-        // Behind the queue, and reading the credential only once it is our turn: a
-        // removeIdentity ahead of us has deleted it by then, so it cannot be mirrored back.
-        void runExclusive(() => mirrorSharedReportSession());
-      } else {
-        // This account has no JWT, but native may still hold the session of a
-        // previous initialize (another env or project: its reportBaseURL and
-        // JWT). Re-checked on our turn, so a setIdentity queued ahead of us
-        // that stored one is not wiped.
-        void runExclusive(async () => {
-          if (!(await authDataSource.currentAccessToken()) && generation === _initializeGeneration) {
-            await clearSharedReportSession();
-          }
-        });
-      }
-    })
-    .catch(() => {});
 
   const autoRegister = config.autoRegisterForToken !== false;
   const registered: Promise<void> = autoRegister
     ? SinchPushNativeModule.registerForToken().then(() => undefined)
     : Promise.resolve();
-  return relayApplied
-    ? Promise.all([relayApplied, registered]).then(() => undefined)
-    : registered;
+  return Promise.all([relayApplied, registered, sharedReportsConfigured]).then(() => undefined);
 }
 
 /**
@@ -324,9 +410,9 @@ export function initialize(
  * stopped, and a later `setIdentity` or `setRelayEnabled(true)` must not
  * restart it behind the host's back.
  */
-async function applyRelaySwitch(enabled: boolean): Promise<void> {
+async function applyRelaySwitch(enabled: boolean, generation = _initializeGeneration): Promise<void> {
   await SinchPushNativeModule.setRelayEnabled(enabled);
-  if (!enabled) {
+  if (!enabled && generation === _initializeGeneration) {
     await stopPushSocket(false);
   }
 }
@@ -338,7 +424,7 @@ export async function setIdentity(signedIdentity: SignedIdentity): Promise<void>
   if (!signedIdentity.signedUserID) {
     throw new Error('setIdentity requires a non-empty signedUserID');
   }
-  if (!_config || !_authDataSource || !_pushRepository) {
+  if (!_config || !_authDataSource || !_pushRepository || !_authScope) {
     throw new Error('SinchPush not initialized. Call initialize() first.');
   }
 
@@ -355,41 +441,66 @@ export async function setIdentity(signedIdentity: SignedIdentity): Promise<void>
   };
   const authDataSource = _authDataSource;
   const pushRepository = _pushRepository;
+  const pendingUnsubscribes = _pendingUnsubscribes;
+  const account = _authScope.account;
+  const generation = _authGeneration;
+  const isCurrent = () => generation === _authGeneration;
+  const requireCurrent = () => {
+    if (!isCurrent()) throw new Error('SDK configuration changed while setting identity');
+  };
+  const owner = identity.userId;
+  const resumeTaps = pauseHeldTaps();
 
-  // All of it behind the queue: minting the token stores it, and a non-awaited
-  // removeIdentity(A) still ahead of us must finish - including its Unsubscribe
-  // and deleting A's JWT - before B's token exists.
+  // A queued logout must retire its own credential before a new one is stored.
   let ownerChanged = false;
   let reopened = false;
-  await runExclusive(async () => {
-    // Queued reports belong to the user their JWT was minted for; re-signing the
-    // same user keeps them.
-    const stored = await authDataSource.currentAuthorization();
-    const previousOwner = stored?.sinchIdentity ? reportOwnerOf(stored.sinchIdentity) : null;
-    // Another user (or none before): the previous user's OTP requests must not
-    // reach this one. Dropped before the new token exists.
-    ownerChanged = previousOwner !== reportOwnerOf(identity);
-    if (ownerChanged) _otpManager?.closeGate();
-    if (previousOwner !== null && previousOwner !== reportOwnerOf(identity)) {
-      await clearReportOutbox();
-    }
-    const token = await authDataSource.generateToken(appConfig, identity);
-    await mirrorSharedReportSession(token);
-    const dt = await getDeviceToken();
-    if (dt?.token) {
-      await subscribeWith(pushRepository, dt.token, token.accessToken);
-    }
-    // Last step, inside the serialized transition: a queued removeIdentity cannot be
-    // reopened under. No epoch bump is needed here: closeGate already bumped it, and while
-    // gated no list starts, so nothing started under the previous token can survive.
-    // A rejection above leaves the gate closed. Any success reopens it: a retry after a
-    // failure that already stored this user's token sees the same owner.
-    reopened = _otpManager?.openGate() ?? false;
-  });
+  let resumeTapAdmission: (() => void) | undefined;
+  try {
+    await runExclusive(async (nativeAuth) => {
+      requireCurrent();
+      const stored = await authDataSource.currentAuthorization();
+      requireCurrent();
+      ownerChanged = storedOwner(stored) !== owner;
+      if (ownerChanged) {
+        resumeTapAdmission = discardTaps();
+        _otpGateClosed = true;
+        _otpManager?.closeGate();
+        requireCurrent();
+        if (stored) await clearReportOutbox();
+        requireCurrent();
+      }
+
+      const mint = authDataSource.generateToken(appConfig, identity);
+      _pendingMint = { account, generation, result: mint };
+      const token = await mint.finally(() => { _pendingMint = null; });
+      requireCurrent();
+      // A committed sign-in supersedes this owner's pending Unsubscribe. Retire it
+      // before Subscribe while the retry queue is still held.
+      await pendingUnsubscribes?.dropOwner(owner);
+      requireCurrent();
+      await mirrorSharedReportSession(nativeAuth, token);
+      requireCurrent();
+      await bindE2ee(nativeAuth, token);
+      requireCurrent();
+      const dt = await getDeviceToken();
+      requireCurrent();
+      if (dt?.token) await subscribeWith(nativeAuth, pushRepository, dt.token, token.accessToken);
+      requireCurrent();
+      _otpGateClosed = false;
+      reopened = _otpManager?.openGate() ?? false;
+    });
+  } catch (e) {
+    requireCurrent();
+    throw e;
+  } finally {
+    resumeTapAdmission?.();
+    resumeTaps();
+  }
+  requireCurrent();
   flushReportOutbox();
-  // A new JWT restarts a socket that took the stored one. Not awaited: the
-  // identity is set, and a native restart can take a while (it never rejects;
-  // a failure is logged). It is queued behind any start / stop in flight.
+  void runExclusive(async () => {
+    if (isCurrent()) await flushPendingUnsubscribes();
+  });
   void refreshPushSocketAuth();
   if (ownerChanged || reopened) _otpManager?.refresh();
 }
@@ -401,45 +512,97 @@ export async function removeIdentity(signedIdentity: SignedIdentity): Promise<vo
   if (!signedIdentity.signedUserID) {
     throw new Error('removeIdentity requires a non-empty signedUserID');
   }
-  if (!_config || !_authDataSource) {
-    return;
-  }
+  if (!_config || !_authDataSource) return;
 
-  // A debounced re-subscribe must not outlive the identity it was for.
-  cancelPendingDeviceInfoCheck();
-  const config = _config;
+  const owner = signedIdentity.userID;
+  const configID = _config.configID;
+  const deviceToken = _deviceToken;
   const authDataSource = _authDataSource;
-  // Behind any Subscribe in flight, so that one cannot write the fingerprint
-  // back after it has been cleared.
-  await runExclusive(async () => {
-    // Pending OTP requests belong to the identity that is going away.
-    _otpManager?.closeGate();
-    const dt = _deviceToken ?? (await getDeviceToken())?.token ?? null;
-    const stored = await authDataSource.currentAccessToken();
-    if (dt && stored && _pushRepository) {
+  const pushRepository = _pushRepository;
+  const pendingUnsubscribes = _pendingUnsubscribes;
+  const generation = _authGeneration;
+  const isCurrent = () => generation === _authGeneration;
+  const deviceTokenStorage = _deviceTokenStorage;
+  const fingerprintStore = _fingerprintStore;
+  const resumeTaps = pauseHeldTaps();
+  let retireNative!: () => void;
+  // This operation is queued behind earlier native cleanup. initialize may
+  // proceed once we retire the old container, even if Unsubscribe is still in flight.
+  _logoutNativeRetired = new Promise<void>((resolve) => { retireNative = resolve; });
+
+  await runExclusive(async ({ configured }) => {
+    let stored: AuthModel | null;
+    let activeOwner: string | null;
+    let nativeRetirementFailure: { cause: unknown } | undefined;
+    let resumeTapAdmission: (() => void) | undefined;
+    try {
+      stored = await authDataSource.currentAuthorization();
+      activeOwner = storedOwner(stored);
+      if (stored && activeOwner === owner) {
+        if (isCurrent()) {
+          cancelPendingDeviceInfoCheck();
+          _otpGateClosed = true;
+          resumeTapAdmission = discardTaps();
+          _otpManager?.closeGate();
+        }
+        // Earlier sessions use the configuration captured when logout was called.
+        // Successor configuration and identity writes cannot overtake these clears.
+        await configured;
+        await clearReportOutbox();
+        try {
+          await SinchPushNativeModule.clearE2eeKeys();
+        } catch (e) {
+          nativeRetirementFailure = { cause: e };
+          // eslint-disable-next-line no-console
+          console.warn('[sinch] clearing the E2EE keys failed', e);
+        }
+        try {
+          await clearSharedReportSession();
+        } catch (e) {
+          nativeRetirementFailure ??= { cause: e };
+        }
+      }
+    } finally {
+      retireNative();
+      resumeTapAdmission?.();
+      resumeTaps();
+    }
+
+    if (!stored || activeOwner !== owner) {
+      // An unreadable owner cannot safely be excluded from a retry.
+      if (stored && activeOwner === null) return;
+      const result = await pendingUnsubscribes?.flush(async () => activeOwner, owner);
+      if (result?.left) throw new SinchUnsubscribeError(result.error);
+      return;
+    }
+
+    await authDataSource.deleteToken();
+    if (isCurrent()) void refreshPushSocketAuth();
+    try {
+      const dt = deviceToken ?? (await getDeviceToken())?.token ?? null;
+      if (dt && stored.accessToken && pushRepository) {
+        try {
+          await pushRepository.unsubscribe(dt, stored.accessToken, configID);
+        } catch (e) {
+          await pendingUnsubscribes?.add({ token: dt, accessToken: stored.accessToken, configID, owner, at: Date.now() });
+          throw new SinchUnsubscribeError(e);
+        }
+      }
+    } finally {
+      await deviceTokenStorage.clearLastSent();
       try {
-        await _pushRepository.unsubscribe(dt, stored, config.configID);
-      } catch {
+        await fingerprintStore.clearLastSubscribedFingerprint();
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('[sinch] clearing the subscribe fingerprint failed', e);
+      }
+      if (isCurrent()) {
+        _otpGateClosed = false;
+        _otpManager?.openGate();
       }
     }
-    await clearReportOutbox();
-    // Before the token goes: the mirrored credential must not outlive the identity even if the
-    // deletion throws.
-    await clearSharedReportSession();
-    await authDataSource.deleteToken();
-    await _deviceTokenStorage.clearLastSent();
-    try {
-      await _fingerprintStore.clearLastSubscribedFingerprint();
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[sinch] clearing the subscribe fingerprint failed', e);
-    }
-    // Last step, inside the transition (closeGate above already dropped the old state).
-    _otpManager?.openGate();
+    if (nativeRetirementFailure) throw nativeRetirementFailure.cause;
   });
-  // The JWT is gone: a socket that took the stored one stops with it. Not
-  // awaited, like in setIdentity.
-  void refreshPushSocketAuth();
 }
 
 let _deviceToken: string | null = null;
@@ -546,10 +709,10 @@ export async function setRelayEnabled(enabled: boolean): Promise<void> {
   if (typeof enabled !== 'boolean') {
     throw new Error('setRelayEnabled requires a boolean');
   }
-  await runExclusive(async () => {
+  await runExclusive(async (nativeAuth) => {
     await applyRelaySwitch(enabled);
     try {
-      await resubscribeIfChanged();
+      await resubscribeIfChanged(nativeAuth);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.warn('[sinch] re-subscribe after setRelayEnabled failed', e);
@@ -763,6 +926,7 @@ function installOtpManager(
     }
   });
   _otpManager = manager;
+  if (_otpGateClosed) manager.closeGate();
   manager.start();
   if (_otpHandler) manager.setHandler(_otpHandler);
   if (generation === _initializeGeneration) setOtpPresenter(manager.presenter);
@@ -821,6 +985,11 @@ function installReportOutboxWatchers(): void {
     if (state === 'active') {
       flushReportOutbox();
       _otpManager?.onAppActive();
+      void runExclusive(() => flushPendingUnsubscribes());
+      void runExclusive(resubscribeIfE2eeFlagged).catch((e) => {
+        // eslint-disable-next-line no-console
+        console.warn('[sinch] re-subscribe after an unopened sealed push failed', e);
+      });
     }
   });
 }
@@ -856,7 +1025,10 @@ async function handleBackgroundWake(wakeId: string): Promise<void> {
   try {
     const flusher = await Promise.race([whenFlusherReady(), deadline]);
     if (flusher !== 'timeout') {
-      await Promise.race([flusher.flush(), deadline]);
+      // Native re-subscribes on any wake (AO-07b): a push it could not open (`unknown_kid` / `no_key`) has flagged a
+      // key re-send, and waiting for the foreground would keep the user on the fallback text until they open the app.
+      // It runs beside the flush under the same deadline; neither waits for the other, and it never rejects.
+      await Promise.race([Promise.all([flusher.flush(), resubscribeOnWake()]), deadline]);
       // The flush never rejects and reports nothing itself: what it sent is gone
       // from the outbox, what it could not send is still in it. After a timeout
       // the flush is still running, so this reads the outbox as it is now.
@@ -876,6 +1048,16 @@ async function handleBackgroundWake(wakeId: string): Promise<void> {
   }
 }
 
+/** The flagged re-subscribe of a background wake, behind the Subscribe queue. Never rejects. */
+async function resubscribeOnWake(): Promise<void> {
+  try {
+    await runExclusive(resubscribeIfE2eeFlagged);
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] re-subscribe on a background wake failed', e);
+  }
+}
+
 function createReportFlusher(
   pushRepository: PushRepository,
   authDataSource: AuthDataSource,
@@ -891,8 +1073,28 @@ function createReportFlusher(
   });
 }
 
-function reportOwnerOf(identity: SinchIdentity): string {
-  return identity.kind === 'anonymous' ? 'anonymous' : identity.userId;
+function storedOwner(auth: AuthModel | null): string | null {
+  if (!auth) return null;
+  const identity = auth.sinchIdentity;
+  const userId = identity?.kind !== 'anonymous' ? identity?.userId : undefined;
+  return userId || decodeJwtClaims(auth.accessToken)?.uuid || null;
+}
+
+/** Retry failed logouts only after checking who is currently stored for this account. */
+async function flushPendingUnsubscribes(): Promise<void> {
+  const pending = _pendingUnsubscribes;
+  const authDataSource = _authDataSource;
+  const generation = _authGeneration;
+  try {
+    await pending?.flush(async () => {
+      const auth = await authDataSource?.currentAuthorization();
+      if (generation !== _authGeneration) return undefined;
+      return auth ? storedOwner(auth) ?? undefined : null;
+    });
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] retrying pending unsubscribes failed', e);
+  }
 }
 
 /** Fire-and-forget: the flusher logs what it cannot do and never rejects. */
@@ -917,22 +1119,22 @@ async function configureSharedReports(appGroup: string | undefined): Promise<voi
 /**
  * Mirrors the minimal report credential to native so the iOS extension, background
  * uploads and the Android messaging service can report with it while the app's JS is
- * not running; called whenever a JWT is stored. Without `token` the stored one is
- * mirrored, if any. Never rejects.
+ * not running. Called when a JWT is restored or stored. Never rejects.
  *
  * The JWT is not renewed behind the host's back: once its `exp` has passed, native
  * uploads stop until the next `setIdentity` mints a new one (reports stay queued).
  */
 async function mirrorSharedReportSession(
-  token?: Parameters<typeof buildSharedReportRecord>[0],
+  { generation, configured }: NativeAuthContext,
+  auth: Parameters<typeof buildSharedReportRecord>[0],
 ): Promise<void> {
-  if (!_config || !_authDataSource) return;
+  if (!_config || generation !== _authGeneration) return;
+  const { pushBaseUrl } = resolveRegion(_config);
   try {
-    await _sharedReportsConfigured;
-    const auth = token ?? (await _authDataSource.currentAuthorization());
-    if (!auth) return;
+    await configured;
+    if (generation !== _authGeneration) return;
     await SinchPushNativeModule.setSharedReportSession(
-      buildSharedReportRecord(auth, resolveRegion(_config).pushBaseUrl),
+      buildSharedReportRecord(auth, pushBaseUrl),
     );
   } catch (e) {
     // eslint-disable-next-line no-console
@@ -940,14 +1142,91 @@ async function mirrorSharedReportSession(
   }
 }
 
-/** Removes the mirrored credential; never rejects. */
+/**
+ * iOS only. Tells native whether the host's Notification Service Extension can open a sealed push
+ * (`ios.e2eeExtension`) or the host opted in to E2EE without one (`ios.e2eeWithoutExtension`, H19): with neither this
+ * install registers no encryption key (K8). The extension mode wins when both are set. The second call applies the
+ * mode, so it comes last. Never rejects.
+ */
+async function configureE2ee(
+  extensionConfigured: boolean,
+  withoutExtension: boolean,
+  generation: number,
+): Promise<void> {
+  if (Platform.OS !== 'ios') return;
+  try {
+    await SinchPushNativeModule.configureE2ee(extensionConfigured);
+    if (generation !== _authGeneration) return;
+    await SinchPushNativeModule.configureE2eeWithoutExtension(withoutExtension);
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] configuring E2EE failed', e);
+  }
+}
+
+/**
+ * Binds the identity the stored keys belong to (the JWT `appId` claim byte-exact, and the user):
+ * a different user wipes every key (M7). Native keeps the binding in memory, so this runs at every
+ * `setIdentity` and before the Subscribe of every app start. Never rejects; a failure leaves this
+ * install without a key until the next attempt.
+ */
+async function bindE2ee(
+  { generation, configured }: NativeAuthContext,
+  auth: Parameters<typeof buildSharedReportRecord>[0],
+): Promise<void> {
+  const { appId, userId } = buildSharedReportRecord(auth, '');
+  if (!appId || !userId) return;
+  try {
+    await configured;
+    if (generation !== _authGeneration) return;
+    await SinchPushNativeModule.bindE2eeIdentity(appId, userId);
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] binding the E2EE identity failed', e);
+  }
+}
+
+/**
+ * What native offers for the `encryption_key` of this Subscribe. It never blocks one: a failure
+ * logs and the Subscribe goes without a key, like `fetchDeviceInfo`.
+ */
+async function fetchE2eeKey({ generation, configured }: NativeAuthContext, accessToken: string): Promise<E2eeKeyOffer> {
+  const appId = decodeJwtClaims(accessToken)?.appId;
+  if (!appId) return { kind: 'none' };
+  try {
+    await configured;
+    if (generation !== _authGeneration) return { kind: 'none' };
+    return parseE2eeKeyOffer(await SinchPushNativeModule.getE2eeKey(appId));
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] getE2eeKey failed; subscribing without a key', e);
+    return { kind: 'none' };
+  }
+}
+
+/**
+ * Native saw an envelope it could not open (`unknown_kid` / `no_key`): re-send the key. A read, not a take: native ends
+ * the request when the Subscribe that carried the key (or the withdraw) is confirmed, so a Subscribe that fails leaves it
+ * armed for the next foreground or wake, and the hour guard cannot lose it.
+ */
+async function consumeE2eeResubscribe(): Promise<boolean> {
+  try {
+    return (await SinchPushNativeModule.consumeE2eeResubscribe()) === true;
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] consumeE2eeResubscribe failed', e);
+    return false;
+  }
+}
+
+/** Removes the mirrored credential. */
 async function clearSharedReportSession(): Promise<void> {
   try {
-    await _sharedReportsConfigured;
     await SinchPushNativeModule.setSharedReportSession(null);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn('[sinch] clearing the report credential failed', e);
+    throw e;
   }
 }
 
@@ -979,7 +1258,7 @@ function scheduleDeviceInfoCheck(): void {
   cancelPendingDeviceInfoCheck();
   _deviceInfoTimer = setTimeout(() => {
     _deviceInfoTimer = null;
-    runExclusive(() => resubscribeIfChanged()).catch((e) => {
+    runExclusive(resubscribeIfChanged).catch((e) => {
       // eslint-disable-next-line no-console
       console.warn('[sinch] re-subscribe after device info change failed', e);
     });
@@ -991,8 +1270,10 @@ function scheduleDeviceInfoCheck(): void {
  * one Subscribe (or fingerprint write) in flight. A failure is returned to the
  * caller and does not poison the queue.
  */
-function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-  const result = _subscribeLock.then(fn);
+function runExclusive<T>(fn: (nativeAuth: NativeAuthContext) => Promise<T>): Promise<T> {
+  // A callback must never await a newer configure that is waiting for a queued logout.
+  const nativeAuth = { generation: _authGeneration, configured: _sharedReportsConfigured };
+  const result = _subscribeLock.then(() => fn(nativeAuth));
   _subscribeLock = result.catch(() => {});
   return result;
 }
@@ -1018,27 +1299,69 @@ async function fetchDeviceInfo(): Promise<DeviceInfo | null> {
  * hold the queue (`runExclusive`).
  */
 async function subscribeWith(
+  nativeAuth: NativeAuthContext,
   pushRepository: PushRepository,
   token: string,
   accessToken: string,
   onlyIfChanged = false,
+  e2eeResend = false,
 ): Promise<void> {
-  if (!_config) return;
+  const isCurrent = () => nativeAuth.generation === _authGeneration;
+  if (!_config || !isCurrent()) return;
   const config = _config;
+  const deviceTokenStorage = _deviceTokenStorage;
+  const fingerprintStore = _fingerprintStore;
   const info = await fetchDeviceInfo();
-  const fingerprint = subscribeFingerprint(token, config.configID, info);
-  if (onlyIfChanged && (await readFingerprint()) === fingerprint) {
+  if (!isCurrent()) return;
+  const offer = await fetchE2eeKey(nativeAuth, accessToken);
+  if (!isCurrent()) return;
+  // E17: a flagged re-send forces the Subscribe only when native has a key (or a withdraw) to send. With no offer
+  // (keys unreadable before first unlock, a key store that is unavailable) it would carry nothing and nothing would
+  // confirm it, so the flag stays armed and a later start, foreground or wake tries again.
+  if (e2eeResend && offer.kind !== 'none') onlyIfChanged = false;
+  const fingerprint = subscribeFingerprint(
+    token,
+    config.configID,
+    info,
+    offer.kind === 'key' ? offer.keyId : offer.kind === 'withdraw' ? 'withdraw' : undefined,
+  );
+  if (onlyIfChanged && (await readFingerprint(fingerprintStore)) === fingerprint) {
     return;
   }
-  await pushRepository.sendDeviceToken(
-    token,
-    accessToken,
-    config.configID,
-    info ? toSubscribeDeviceInfo(info) : undefined,
-  );
-  await _deviceTokenStorage.writeLastSent(token);
+  if (!isCurrent()) return;
+  const deviceInfo: SubscribeDeviceInfo | undefined =
+    offer.kind === 'none'
+      ? info
+        ? toSubscribeDeviceInfo(info)
+        : undefined
+      : {
+          ...(info ? toSubscribeDeviceInfo(info) : {}),
+          encryptionKey: offer.kind === 'key' ? offer.key : withdrawEncryptionKey(),
+        };
+  await pushRepository.sendDeviceToken(token, accessToken, config.configID, deviceInfo);
+  if (!isCurrent()) return;
+  await deviceTokenStorage.writeLastSent(token);
+  if (!isCurrent()) return;
+  // Only now - the Subscribe resolved - does native learn that the key is registered (pending ->
+  // current) or that the withdraw went through (keys wiped). A failed Subscribe never gets here, so
+  // the key stays pending and the next attempt resends the same one (K10). If native cannot record
+  // it, the fingerprint is not written either: the next start sends the key again.
+  let recordFingerprint = fingerprint;
+  if (offer.kind === 'key') {
+    if (!(await confirmE2ee(() => SinchPushNativeModule.confirmE2eeKey(offer.keyId)))) {
+      return;
+    }
+  } else if (offer.kind === 'withdraw') {
+    if (!(await confirmE2ee(() => SinchPushNativeModule.confirmE2eeWithdraw()))) {
+      return;
+    }
+    // After a withdraw native offers no key: record the fingerprint of that state, so the install
+    // does not Subscribe once more just because the withdraw marker is gone.
+    recordFingerprint = subscribeFingerprint(token, config.configID, info);
+  }
+  if (!isCurrent()) return;
   try {
-    await _fingerprintStore.writeLastSubscribedFingerprint(fingerprint);
+    await fingerprintStore.writeLastSubscribedFingerprint(recordFingerprint);
   } catch (e) {
     // The Subscribe succeeded; the worst a lost record costs is one more.
     // eslint-disable-next-line no-console
@@ -1046,10 +1369,22 @@ async function subscribeWith(
   }
 }
 
-/** The recorded fingerprint, or `null` (logged) - an unreadable one reads as "changed". */
-async function readFingerprint(): Promise<string | null> {
+/** Runs a native confirm; `false` (logged) when it failed. */
+async function confirmE2ee(confirm: () => Promise<void>): Promise<boolean> {
   try {
-    return await _fingerprintStore.readLastSubscribedFingerprint();
+    await confirm();
+    return true;
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn('[sinch] recording the E2EE key registration failed; it is sent again next time', e);
+    return false;
+  }
+}
+
+/** The recorded fingerprint, or `null` (logged) - an unreadable one reads as "changed". */
+async function readFingerprint(fingerprintStore: FingerprintStore): Promise<string | null> {
+  try {
+    return await fingerprintStore.readLastSubscribedFingerprint();
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn('[sinch] reading the subscribe fingerprint failed; subscribing', e);
@@ -1063,13 +1398,41 @@ async function readFingerprint(): Promise<string | null> {
  * with either missing there is nothing to subscribe on behalf of, and
  * `setIdentity` will. Callers hold the queue (`runExclusive`).
  */
-async function resubscribeIfChanged(tokenOverride?: string): Promise<void> {
-  if (!_config || !_pushRepository) return;
+async function resubscribeIfChanged(nativeAuth: NativeAuthContext, tokenOverride?: string): Promise<void> {
+  const { generation } = nativeAuth;
+  if (!_config || !_pushRepository || generation !== _authGeneration) return;
+  const pushRepository = _pushRepository;
   const auth = _authDataSource ? await _authDataSource.currentAuthorization() : null;
-  if (!auth) return;
+  if (!auth || generation !== _authGeneration) return;
   const token = tokenOverride ?? (await getDeviceToken())?.token;
-  if (!token) return;
-  await subscribeWith(_pushRepository, token, auth.accessToken, true);
+  if (!token || generation !== _authGeneration) return;
+  // Native keeps the identity binding in memory: bind again on every start before asking for a key.
+  await bindE2ee(nativeAuth, auth);
+  if (generation !== _authGeneration) return;
+  // `unknown_kid` / `no_key` on a push: re-send the Subscribe with the current key (E17), even
+  // when nothing else changed.
+  const resend = await consumeE2eeResubscribe();
+  await subscribeWith(nativeAuth, pushRepository, token, auth.accessToken, true, resend);
+}
+
+/**
+ * App came to the foreground: if native flagged an envelope it could not open, re-send the
+ * Subscribe with the current key. Cheap when nothing is flagged (one native call). Callers hold
+ * the queue (`runExclusive`).
+ */
+async function resubscribeIfE2eeFlagged(nativeAuth: NativeAuthContext): Promise<void> {
+  const { generation } = nativeAuth;
+  if (!_config || !_pushRepository || generation !== _authGeneration) return;
+  const pushRepository = _pushRepository;
+  // K10: the flag is consumed only once there is something to subscribe with; with no identity or token
+  // it stays armed for the next foreground. A bind that changes the user wipes it on its own.
+  const auth = _authDataSource ? await _authDataSource.currentAuthorization() : null;
+  if (!auth || generation !== _authGeneration) return;
+  const token = (await getDeviceToken())?.token;
+  if (!token || generation !== _authGeneration) return;
+  await bindE2ee(nativeAuth, auth);
+  if (generation !== _authGeneration || !(await consumeE2eeResubscribe())) return;
+  await subscribeWith(nativeAuth, pushRepository, token, auth.accessToken, true, true);
 }
 
 async function maybeResendDeviceToken(
@@ -1078,7 +1441,7 @@ async function maybeResendDeviceToken(
 ): Promise<void> {
   if (type !== defaultTokenType()) return;
   try {
-    await runExclusive(() => resubscribeIfChanged(token));
+    await runExclusive((nativeAuth) => resubscribeIfChanged(nativeAuth, token));
   } catch (e) {
     // Nothing is recorded on failure - we want to retry on the next token
     // event or next app start.

@@ -65,6 +65,38 @@ internal class SeenSet(
 }
 
 /**
+ * H12: the message ids whose JS `message` event went out, one per id and process (the counterpart of the iOS
+ * `claimEvent`). It is not the [SeenSet]: that one decides the *presentation* and is claimed only by a copy with
+ * content, while a data-only sealed copy that failed, came back plain or opened with nothing still emits an event
+ * without claiming the id. The FCM emit and the relay listener both [claim] here, so the second copy of one
+ * message never emits a second `message` (the relay copy goes out as an `update` instead, n6).
+ *
+ * In memory only, as on iOS: a restart loses it, and the persisted [SeenSet] still dedupes what it always did.
+ */
+internal class EmittedEvents(capacity: Int = SocketSpec.SEEN_SET_CAPACITY) {
+    private val ids = BoundedLru<String, Boolean>(capacity)
+
+    /** `true` for the first caller of [messageId]. An empty id is never deduped (there is nothing to key on). */
+    @Synchronized
+    fun claim(messageId: String): Boolean = messageId.isEmpty() || ids.put(messageId, true)
+
+    @Synchronized
+    fun contains(messageId: String): Boolean = ids.containsKey(messageId)
+}
+
+/** The process-wide [EmittedEvents], shared by the FCM service and the socket client. */
+internal object SharedEmittedEvents {
+    @Volatile private var instance: EmittedEvents? = null
+
+    fun get(): EmittedEvents = instance ?: synchronized(this) { instance ?: EmittedEvents().also { instance = it } }
+
+    /** Test seam: install [set] (or clear with null) as the process-wide instance. */
+    fun setForTesting(set: EmittedEvents?) {
+        synchronized(this) { instance = set }
+    }
+}
+
+/**
  * The process-wide [SeenSet] (SB-64).
  *
  * Over the same `sinch_push_socket_state` / `seen` key the socket client has

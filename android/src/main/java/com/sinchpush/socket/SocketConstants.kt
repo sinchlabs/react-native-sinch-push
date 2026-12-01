@@ -85,5 +85,5 @@ internal object SocketSpec {
      * literal against `package.json`, so bumping the published package without
      * bumping this fails a test instead of shipping a stale string.
      */
-    const val DEFAULT_SDK_VERSION = "rn-sinch-push/1.1.0"
+    const val DEFAULT_SDK_VERSION = "rn-sinch-push/1.3.0"
 }

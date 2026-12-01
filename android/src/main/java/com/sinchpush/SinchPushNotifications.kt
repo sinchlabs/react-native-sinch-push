@@ -1,7 +1,9 @@
 package com.sinchpush
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,7 +14,9 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.sinchpush.e2ee.IdentityEpoch
 import com.sinchpush.socket.SinchNotificationIdentity
+import java.util.UUID
 
 /**
  * Posts a system notification so that pushes received via
@@ -86,6 +90,9 @@ internal object SinchPushNotifications {
     data: Map<String, String>,
     tag: String?,
     notificationId: Int,
+    /** An update of a notification already showing (E2EE: the fetched content replacing the fallback): no second alert. */
+    onlyAlertOnce: Boolean = false,
+    generation: Long? = null,
   ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val granted = ContextCompat.checkSelfPermission(
@@ -133,10 +140,69 @@ internal object SinchPushNotifications {
       .setStyle(NotificationCompat.BigTextStyle().bigText(resolvedBody))
       .setPriority(NotificationCompat.PRIORITY_DEFAULT)
       .setAutoCancel(true)
+      .setOnlyAlertOnce(onlyAlertOnce)
       .apply { contentIntent?.let { setContentIntent(it) } }
 
+    post(context, tag, notificationId, generation, builder::build)
+  }
+
+  private const val GENERATION_EXTRA = "com.sinch.push.notification.generation"
+  // Notifications can outlive the process, while the numeric identity generation starts at zero.
+  private val processId = UUID.randomUUID().toString()
+
+  internal data class TrayEntry(val tag: String?, val id: Int)
+
+  // A notify call can return while Android still has the post queued. Keep its identity until retirement.
+  private val submitted = mutableSetOf<TrayEntry>()
+
+  internal fun generationStamp(generation: Long): String = "$processId:$generation"
+
+  internal fun retiredEntries(
+    active: Map<TrayEntry, String?>,
+    submitted: Set<TrayEntry>,
+    currentStamp: String,
+  ): Set<TrayEntry> = (submitted - active.keys) + active.filterValues { it != null && it != currentStamp }.keys
+
+  /** SDK delivery can supply its generation. Host-local notifications have no generation. */
+  @SuppressLint("MissingPermission") // Both presenters check before building the notification.
+  internal fun post(
+    context: Context,
+    tag: String?,
+    id: Int,
+    generation: Long?,
+    build: () -> Notification,
+  ): Boolean {
+    fun notify() = runCatching {
+      val notification = build()
+      if (generation != null) notification.extras.putString(GENERATION_EXTRA, generationStamp(generation))
+      NotificationManagerCompat.from(context).notify(tag, id, notification)
+    }.isSuccess
+
+    if (generation == null) return notify()
+    var posted = false
+    IdentityEpoch.commit(generation) {
+      posted = notify()
+      if (posted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) submitted.add(TrayEntry(tag, id))
+    }
+    return posted
+  }
+
+  /** Called after advancing the generation, under the same lock as a delivery post. */
+  fun cancelRetired(context: Context) {
+    // API 21–22 cannot list app notifications and do not support E2EE.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
     runCatching {
-      NotificationManagerCompat.from(context).notify(tag, notificationId, builder.build())
+      val manager = context.getSystemService(NotificationManager::class.java) ?: return
+      val currentStamp = generationStamp(IdentityEpoch.current())
+      val active = manager.activeNotifications.associate { entry ->
+        val stamp = runCatching { entry.notification.extras?.getString(GENERATION_EXTRA) }.getOrNull()
+        TrayEntry(entry.tag, entry.id) to stamp
+      }
+      for (entry in retiredEntries(active, submitted, currentStamp)) {
+        runCatching { manager.cancel(entry.tag, entry.id) }.onSuccess { submitted.remove(entry) }
+      }
+      // A host notification may have replaced a previously submitted entry under the same tag and id.
+      submitted.removeAll(active.keys)
     }
   }
 

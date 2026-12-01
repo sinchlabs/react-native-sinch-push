@@ -87,23 +87,33 @@ public final class SinchPushLaunchOtpHint: NSObject {
   @objc public static let shared = SinchPushLaunchOtpHint()
 
   private let lock = NSLock()
-  private var pending: String?
+  struct Pending {
+    let messageId: String
+    let generation: String?
+  }
+  private var pending: Pending?
   private var ready = false
 
   /// A default-action OTP tap: `emit` runs (under the lock) when JS's listener is ready, else the
   /// id is kept for `consume`.
   @objc public func handOff(_ messageId: String, emit: () -> Void) {
+    handOff(messageId, generation: nil, emit: emit)
+  }
+
+  func handOff(_ messageId: String, generation: String?, emit: () -> Void) {
     lock.lock()
     defer { lock.unlock() }
     if ready {
       emit()
     } else if !messageId.isEmpty {
-      pending = messageId
+      pending = Pending(messageId: messageId, generation: generation)
     }
   }
 
   /// JS's OTP hint listener is ready: the kept tap id, once.
-  @objc public func consume() -> String? {
+  @objc public func consume() -> String? { takePending()?.messageId }
+
+  func takePending() -> Pending? {
     lock.lock()
     defer { lock.unlock() }
     ready = true
@@ -117,6 +127,12 @@ public final class SinchPushLaunchOtpHint: NSObject {
   /// then a tap is still kept, never emitted to nobody (S7).
   @objc public func consumeAfterMainQueueSetup(_ completion: @escaping (String?) -> Void) {
     DispatchQueue.main.async { completion(self.consume()) }
+  }
+
+  func retire(_ generations: Set<String>) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let generation = pending?.generation, generations.contains(generation) { pending = nil }
   }
 
   /// The JS that was ready is gone (the bridge is invalidated).

@@ -33,6 +33,30 @@ export interface SinchPushConfig {
   ios?: {
     /** e.g. `group.com.example.app`. */
     appGroup?: string;
+    /**
+     * E2EE (default false). Declare `true` only when the host's Notification Service Extension
+     * calls `SinchPushNotificationExtension.didReceive(_:appGroup:contentHandler:)` and keeps the
+     * returned `Session`: the extension is what can open a sealed push in the background. Without
+     * it (and below iOS 17, which has no stock HPKE) this install registers no encryption key, so
+     * the server never seals a push to it. Needs `appGroup`.
+     */
+    e2eeExtension?: boolean;
+    /**
+     * E2EE without a Notification Service Extension (default false, iOS 17+). Declare `true` when the host cannot ship an
+     * extension. The SDK registers an encryption key that lives in the app's own container (no `appGroup` needed), so
+     * sinch-push seals the content. Nothing opens the envelope before the notification shows, so the lock screen and the
+     * banner carry the generic fallback text until the app next opens. The app opens it when the user taps the
+     * notification (the content then reaches JS as a push message with `tapped: true`, also when the tap started the app: it waits for the
+     * first push listener), in the background wakes it gets, and every time it comes to
+     * the foreground, when it also replaces the fallback notifications still in the notification centre with the real text.
+     * From then on the notification centre, the lock screen included, shows the real text, unless the user chose "Show
+     * Previews: When Unlocked" (or "Never") in the system notification settings. Trade-off: readable notifications before
+     * the app opens need the extension (`e2eeExtension`).
+     *
+     * With `e2eeExtension` (and an `appGroup`) set too, the extension mode wins. Switching between the two keeps the same
+     * key (it moves between the containers); dropping both withdraws it, as dropping `e2eeExtension` does.
+     */
+    e2eeWithoutExtension?: boolean;
   };
   socket?: {
     /**
@@ -66,6 +90,24 @@ export interface SinchPushMessage {
   title?: string;
   body?: string;
   source: DeviceTokenType;
+  /**
+   * E2EE (n6): the same message id again, now decrypted after a fetch hint showed the fallback
+   * text. Replace by id; never a new message.
+   */
+  update?: boolean;
+  /**
+   * iOS, E2EE without a notification service extension (`ios.e2eeWithoutExtension`): `true` on the message delivered
+   * because the user tapped the notification, the only moment the app opens that content (the sweep and the wakes route
+   * nothing to JS). It is not a receipt: a sealed push received in the foreground arrives as its own message (the same
+   * `data['sinch.push.message_id']`) and, once tapped, again with `tapped: true`. A tap on a hint first delivers the
+   * fallback with `tapped: true`, and the fetched content follows as an `update` that also carries `tapped: true`. A tap on
+   * a sealed push that opens inline carries the opened content at once. A host that already holds the message for that id
+   * replaces or ignores it, and routes to the screen the tap meant. A tap that starts the app is kept natively until the
+   * first push handler is added. A tap that arrives while no push handler is subscribed (the host unmounted it) is held
+   * (20, oldest dropped first) and delivered once, in order, to the next `onPushReceiveHandler`; it is not replayed to later
+   * ones, and `onInAppMessageHandler` neither takes it nor stops it being held. Absent on every other message.
+   */
+  tapped?: boolean;
 }
 
 export interface Subscription {

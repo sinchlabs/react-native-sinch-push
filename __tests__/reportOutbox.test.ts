@@ -330,6 +330,24 @@ describe('ReportOutboxFlusher', () => {
     });
   });
 
+  describe('event types (E2EE)', () => {
+    it('hands the event type of every entry to the report and to the removal, so DELIVERED and 700 stay two entries', async () => {
+      const outbox: ReportOutboxEntry[] = [
+        { messageId: 'm1', subscriberId: 's1', enqueuedAt: NOW },
+        { messageId: 'm1', subscriberId: 's1', enqueuedAt: NOW, eventType: 700 },
+      ];
+      const t = setup(outbox);
+
+      await t.flusher.flush();
+
+      const sent = t.deps.reportEvents.mock.calls[0]![0] as ReadonlyArray<{ eventType?: number }>;
+      expect(sent.map((e) => e.eventType)).toEqual([undefined, 700]);
+      expect(t.deps.removeEntries).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ messageId: 'm1', eventType: 700 })]),
+      );
+    });
+  });
+
   describe('native failures', () => {
     it('never rejects when reading the outbox fails, and the next flush still runs', async () => {
       const t = setup(entries(1));
