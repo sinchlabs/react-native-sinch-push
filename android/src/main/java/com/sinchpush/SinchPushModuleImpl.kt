@@ -44,6 +44,8 @@ import com.sinchpush.socket.toWritableArray
 
 class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
   private val otpMedia = OtpMediaLoader()
+  private val notificationPermission =
+    DeferredActivityRequest({ reactContext.currentActivity }, SinchPushNotifications::requestPermission)
 
   init {
     SinchPushEmitter.attachReactContext(reactContext)
@@ -62,6 +64,7 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
     // result is an update of a message the fallback already showed (n6). Never on the main thread.
     reactContext.addLifecycleEventListener(object : LifecycleEventListener {
       override fun onHostResume() {
+        notificationPermission.onHostResume()
         retryE2eeFetches()
       }
       override fun onHostPause() {}
@@ -76,7 +79,8 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
       // SinchPush_firebaseMessaging=none (no FCM source set).
       FcmBridge.fetchAndListen()
       // Ask for POST_NOTIFICATIONS permission on API 33+. No-op below.
-      SinchPushNotifications.requestPermission(reactContext.currentActivity)
+      // With no activity yet, it is asked on the first resume.
+      notificationPermission.request()
     }
   }
 
@@ -94,7 +98,7 @@ class SinchPushModuleImpl(private val reactContext: ReactApplicationContext) {
       FcmBridge.fetchAndListen()
       // Re-request permission in case the user previously denied and the
       // activity has changed.
-      SinchPushNotifications.requestPermission(reactContext.currentActivity)
+      notificationPermission.request()
     }
     promise.resolve(null)
   }

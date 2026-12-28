@@ -1,0 +1,28 @@
+{
+  "name": "sinch-push-expo-example",
+  "version": "0.0.1",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
+    "prebuild": "expo prebuild",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sinch/react-native-sinch-push": "file:../..",
+    "expo": "~58.1.5",
+    "expo-constants": "~58.0.16",
+    "expo-dev-client": "~58.0.23",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-keychain": "^11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  }
+}

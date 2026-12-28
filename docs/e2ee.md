@@ -8,6 +8,8 @@ Enable E2EE for your Sinch Push app on a server that supports it before testing 
 
 E2EE uses CryptoKit HPKE on iOS 17 and later. Both iOS options default to `false`. Each installation registers its key on a successful subscription with an authenticated identity and a current device token.
 
+Expo apps: set `ios.appGroup` in the [config plugin](expo.md) and skip the manual extension setup and AppDelegate forwards described below. You still set the `initialize` options.
+
 ### With a Notification Service Extension
 
 Use this mode to show decrypted notification text in the banner, on the lock screen and in Notification Centre, subject to the user's notification preview settings.

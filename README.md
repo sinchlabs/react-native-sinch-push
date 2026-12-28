@@ -4,7 +4,7 @@ React Native SDK for **Sinch Push**: register a user identity, capture the APNs 
 
 ## Contents
 
-- [Features](#features) · [Install](#install) · [Dashboard setup](#dashboard-setup)
+- [Features](#features) · [Install](#install) · [Expo](#expo) · [Dashboard setup](#dashboard-setup)
 - [iOS setup](#ios-setup) · [Android setup](#android-setup)
 - [Quick start](#quick-start) · [Identity signing](#identity-signing)
 - [Delivery events](#delivery-events) · [OTP](#otp-one-time-password-and-approve) · [E2EE](#end-to-end-encrypted-push) · [API reference](#api-reference)
@@ -14,6 +14,7 @@ React Native SDK for **Sinch Push**: register a user identity, capture the APNs 
 ## Features
 
 - **Identity registration**: `setIdentity` exchanges your backend-signed user id for a JWT (`IssueTokenWithSignedUuid`) and subscribes the device token (`Subscribe`); `removeIdentity` unsubscribes.
+- **Expo support**: a config plugin does the native setup for development and EAS builds. [Expo](#expo)
 - **Token capture**: APNs token on iOS, FCM token on Android, refreshed automatically; the SDK re-subscribes when the token or device info changes.
 - **Push receive handling**: foreground, background and killed state, with a notification shown on both platforms.
 - **Delivery reports from the device**: each push is reported as `DELIVERED` through `SdkService.ReportEvents` (gRPC-web (Connect) over HTTPS), including from the background and from a killed app (iOS wake and Notification Service Extension, Android messaging service). See [Delivery events](#delivery-events).
@@ -25,6 +26,8 @@ React Native SDK for **Sinch Push**: register a user identity, capture the APNs 
 
 ## Install
 
+Expo apps: skip this and follow [Expo](#expo).
+
 ```sh
 npm install @sinch/react-native-sinch-push react-native-keychain
 # or
@@ -35,9 +38,43 @@ cd ios && pod install
 | | Requirement |
 | --- | --- |
 | React Native | peer range `*`. Developed against 0.74; the example app runs 0.76 with the New Architecture. Autolinking (0.60+). Not usable in Expo Go. |
-| `react-native-keychain` | `^9.0.0` (peer). Stores the JWT in the iOS Keychain / Android Keystore. |
+| Expo | Development build or EAS build, with the config plugin. Local builds tested with Expo SDK 58 (React Native 0.88); EAS Build not tested yet. |
+| `react-native-keychain` | `^9.0.0 \|\| ^10.0.0 \|\| ^11.0.0` (peer). Stores the JWT in the iOS Keychain / Android Keystore. |
 | iOS | 13.0+ (both pods), Swift 5. |
 | Android | `minSdk` 21 by default (your `rootProject.ext.minSdkVersion` wins), compile/target SDK 34 by default, Java 17, Kotlin 1.9+. |
+
+## Expo
+
+```sh
+npx expo install @sinch/react-native-sinch-push react-native-keychain
+```
+
+```json
+{
+  "expo": {
+    "ios": { "bundleIdentifier": "com.example.app" },
+    "android": {
+      "package": "com.example.app",
+      "googleServicesFile": "./google-services.json"
+    },
+    "plugins": ["@sinch/react-native-sinch-push"]
+  }
+}
+```
+
+`npx expo install` may already have added the plugin to a static `app.json`. Edit that entry; do not add a second one, because the second is silently ignored.
+
+For the iOS Notification Service Extension, replace the entry with one that sets `appGroup`:
+
+```json
+["@sinch/react-native-sinch-push", { "ios": { "appGroup": "group.com.example.app" } }]
+```
+
+Pass the same value as `ios.appGroup` to `initialize`. The released Sinch Push backend does not set `mutable-content` yet, so the extension is not invoked for now; see [Backend requirements](#backend-requirements).
+
+Then make a development build (`npx expo run:ios`, `npx expo run:android`) or an EAS build. Do not run `pod install` or edit the native projects yourself, and do not add the AppDelegate forwards: apps that use Expo Modules get them autolinked, with or without the plugin. It does not work in Expo Go.
+
+All options, credentials and `expo-notifications` notes are in the [Expo guide](docs/expo.md). [Dashboard setup](#dashboard-setup), [Quick start](#quick-start) and the rest of this README apply to Expo apps too.
 
 ## Dashboard setup
 
@@ -52,6 +89,8 @@ Invalid APNs/FCM tokens are deleted server-side, so a token that no longer works
 
 ## iOS setup
 
+Expo apps skip this section: the [config plugin](#expo) makes the native changes. The behaviour notes below (notification delegate, permission prompt, extension) apply to them too.
+
 ### 1. Capabilities
 
 In Xcode, on the app target:
@@ -63,6 +102,8 @@ In Xcode, on the app target:
 ### 2. AppDelegate forwards
 
 React Native does not own your `UIApplicationDelegate`; forward these callbacks to the SDK. The SDK calls the fetch and background-session completion handlers itself.
+
+> **Apps that use Expo Modules** (the AppDelegate is an `ExpoAppDelegate`): do not add these forwards, with or without the config plugin. They are autolinked. If you added them before, remove the SinchPush calls and keep the calls to `super`; otherwise each callback reaches the SDK twice.
 
 **Swift** (`AppDelegate.swift`):
 
@@ -193,6 +234,8 @@ Silent pushes (no `alert`) do not start the extension; they rely on `content-ava
 
 ## Android setup
 
+Expo apps skip the native steps in this section: the [config plugin](#expo) makes the native changes. You still supply `google-services.json` (`android.googleServicesFile`), and the behaviour notes below apply to you too.
+
 ### 1. Firebase
 
 Place `google-services.json` in `android/app/` and apply the Google Services plugin (a library cannot do either for you):
@@ -239,7 +282,7 @@ or `./gradlew … -PSinchPush_firebaseMessaging=none`.
 
 ### 4. Notification permission and channel
 
-- Android 13+ (API 33) needs the **`POST_NOTIFICATIONS`** runtime permission, which the library declares in its manifest. The SDK requests it when the module loads and again on `registerForToken()` (when an activity is attached). Request it yourself at a better moment if you prefer (`PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS')`). Without it nothing is displayed.
+- Android 13+ (API 33) needs the **`POST_NOTIFICATIONS`** runtime permission, which the library declares in its manifest. The SDK requests it when the module loads and again on `registerForToken()`; if no activity is attached yet, it asks on the first resume. With `SinchPush_firebaseMessaging=none` it never asks. Request it yourself at a better moment if you prefer (`PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS')`). Without it nothing is displayed.
 - The default channel is **`com.sinch.push.default`** ("Default", importance default), created by the SDK. The library's manifest declares
   `com.google.firebase.messaging.default_notification_channel_id = com.sinch.push.default` so notifications FCM displays itself while the app is backgrounded use it instead of FCM's "Miscellaneous" channel. To use your own channel, either declare the same `<meta-data>` in your app manifest with `tools:replace`:
 
@@ -291,7 +334,8 @@ import SinchPush, { SinchUnsubscribeError } from '@sinch/react-native-sinch-push
 
 // Call at app start, outside any screen or login gate: iOS may launch the app in the
 // background for a push, and reports can only be flushed once initialize has run.
-await SinchPush.initialize({
+// No top-level await: Metro/Hermes cannot bundle it.
+const ready = SinchPush.initialize({
   projectID: 'YOUR_PROJECT_ID',
   clientID: 'YOUR_CLIENT_ID',
   configID: Platform.OS === 'ios' ? 'YOUR_IOS_CONFIG_ID' : 'YOUR_ANDROID_CONFIG_ID',
@@ -306,16 +350,27 @@ const inAppSub = SinchPush.onInAppMessageHandler((msg) => {
 });
 
 // After login. signedUserID comes from YOUR backend (next section).
-await SinchPush.setIdentity({ userID: 'user-1234', signedUserID });
-
-// On logout:
-try {
-  await SinchPush.removeIdentity({ userID: 'user-1234', signedUserID });
-} catch (error) {
-  if (!(error instanceof SinchUnsubscribeError)) throw error;
-  // The device is signed out and the SDK will retry the server request.
+async function login(userID: string, signedUserID: string) {
+  await ready;
+  await SinchPush.setIdentity({ userID, signedUserID });
 }
-tokenSub.remove(); pushSub.remove(); inAppSub.remove();
+
+async function logout(userID: string, signedUserID: string) {
+  await ready;
+  try {
+    await SinchPush.removeIdentity({ userID, signedUserID });
+  } catch (error) {
+    if (!(error instanceof SinchUnsubscribeError)) throw error;
+    // The device is signed out and the SDK will retry the server request.
+  }
+}
+
+// When you no longer need the listeners:
+function stopListening() {
+  tokenSub.remove();
+  pushSub.remove();
+  inAppSub.remove();
+}
 ```
 
 `setIdentity` mints the JWT, stores it in the Keychain/Keystore and subscribes the current device token. If the token or device info changes later, the SDK re-subscribes on its own. Use a separate `configID` per platform (each dashboard config is for one provider).
@@ -525,6 +580,8 @@ Other `startPushSocket` errors: `E_NOT_INITIALIZED`, `E_NOT_AUTHENTICATED` (no J
 
 ## Running the example
 
+For Expo, see [`examples/SinchPushExpoExample`](examples/SinchPushExpoExample/README.md).
+
 [`examples/SinchPushExample`](examples/SinchPushExample/README.md) is a one-screen React Native 0.76 (New Architecture) app: config → identity → token → received messages → event log. Its [README](examples/SinchPushExample/README.md) has the full steps. The four things to fill in:
 
 | File | What |
@@ -547,9 +604,10 @@ These files are git-ignored; the example never commits ids or secrets.
 | Android: nothing is displayed | `POST_NOTIFICATIONS` not granted (API 33+), the channel was muted, or `google-services.json`/plugin is missing so there is no FCM token. |
 | Android: tray notification uses "Miscellaneous", or a manifest merge error on `default_notification_channel_id` | Another library or your app declares `default_notification_channel_id`; use `tools:replace`, or `SinchPush_defaultNotificationChannel=false` (see [Android setup](#4-notification-permission-and-channel)). |
 | Reports do not arrive | No identity set (`setIdentity` never succeeded), JWT expired (call `setIdentity` again), `initialize` not called at start, the push lacks the `sinch.push.*` keys, iOS app force-quit without an NSE, or Android app force-stopped. A queued report is sent on the next foreground. |
+| Expo: a plugin option has no effect | Run `npx expo prebuild --clean` and rebuild; see the [Expo guide](docs/expo.md#troubleshooting). |
 | `E_RELAY_DISABLED` | The relay is off (default). See [Advanced](#advanced-the-relay-persistent-websocket) to opt in, or ignore it if you do not use the relay. |
 | Android: SDK service never runs / no reports / no token event | Your app has its own `FirebaseMessagingService` and it won the `MESSAGING_EVENT` resolution (only one service receives it). Set `SinchPush_firebaseMessaging=none` and [forward](#already-have-a-firebasemessagingservice) from yours. |
-| `The package … doesn't seem to be linked` | Run `pod install`, rebuild the app, and do not use Expo Go. |
+| `The package … doesn't seem to be linked` | Run `pod install`, rebuild the app, and do not use Expo Go. Expo apps: make a new development or EAS build. |
 | Duplicate reports after a force-quit on iOS | iOS does not relaunch a force-quit app for the extension's upload result; if the app is not opened within ~30 min the report is retried. Harmless: the server keeps the first terminal status. |
 
 ## Development

@@ -1,0 +1,8 @@
+{
+  "platforms": ["apple"],
+  "apple": {
+    "modules": [],
+    "podspecPath": "expo/ios/SinchPushExpo.podspec",
+    "appDelegateSubscribers": ["SinchPushAppDelegateSubscriber"]
+  }
+}

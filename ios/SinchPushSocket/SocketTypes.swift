@@ -96,7 +96,7 @@ struct SocketConfiguration: Sendable, Equatable {
   /// is where a build-time injected version belongs. This constant is the
   /// fallback for a config that omits it, and `SocketSDKVersionTests` pins it
   /// against `package.json`, so it cannot drift silently.
-  static let defaultSDKVersion = "rn-sinch-push/1.3.0"
+  static let defaultSDKVersion = "rn-sinch-push/1.4.0"
 
   /// SB-19: the OS, not the `background` flag. See the type comment.
   static let platform = Sinch_Push_Delivery_V1beta1_Ws_Platform.ios

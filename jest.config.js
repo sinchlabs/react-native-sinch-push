@@ -10,6 +10,8 @@ module.exports = {
   },
   // Stub native packages at the test boundary; generated output is real.
   moduleNameMapper: {
+    // The config plugin imports it through `expo`, which is not a devDependency.
+    '^expo/config-plugins$': '@expo/config-plugins',
     '^react-native$': '<rootDir>/__tests__/__mocks__/react-native.ts',
     '^react-native-keychain$': '<rootDir>/__tests__/__mocks__/react-native-keychain.ts',
   },

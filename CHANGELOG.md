@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- Add Expo support through a config plugin, for development builds and EAS builds (not Expo Go). Local builds tested with Expo SDK 58; EAS Build not tested yet. The plugin sets the iOS push entitlement and background mode, and with `ios.appGroup` adds the Notification Service Extension and its EAS credentials entry. [Expo guide](docs/expo.md)
+- Apps that use Expo Modules get the SinchPush AppDelegate forwards autolinked, with or without the config plugin.
+- **Upgrade note:** if your app uses Expo Modules, remove the manual SinchPush forwards from your AppDelegate, with or without the plugin. Keep the calls to `super`. Otherwise each callback reaches the SDK twice.
+- In Expo apps, Android uses `SinchPush_firebaseMessaging=required` unless the plugin sets another value. The default outside Expo stays `optional`.
+- Allow `react-native-keychain` 10 and 11 as peer versions, next to 9.
+- Add an Expo example app in `examples/SinchPushExpoExample`.
+- Fix Android 13+ sometimes never showing the notification permission prompt when the SDK started before the app's screen was ready.
+
 ## 1.3.0
 
 - Add native end-to-end encryption for sealed Sinch Push messages on iOS 17 and later and on eligible Android installations. iOS apps can opt in with a Notification Service Extension and App Group, or use app-only decryption. Sealed delivery requires per-app server enablement and sealed fetch hints require server support for `GetSealedMessage`. [E2EE setup](docs/e2ee.md)
